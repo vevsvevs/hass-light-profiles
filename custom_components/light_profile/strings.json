@@ -48,7 +48,7 @@
           "sections": {
             "lighting": {
               "name": "Lighting mode",
-              "description": "When brightness is unchecked, the brightness from before the profile was enabled is kept. If both color options are checked, RGB takes precedence",
+              "description": "Unchecked options keep the lights’ own settings. If both color options are checked, RGB takes precedence",
               "data": {
                 "set_brightness": " ",
                 "brightness": "Brightness (%)",
@@ -86,7 +86,7 @@
           "sections": {
             "lighting": {
               "name": "Lighting mode",
-              "description": "When brightness is unchecked, the brightness from before the profile was enabled is kept. If both color options are checked, RGB takes precedence",
+              "description": "Unchecked options keep the lights’ own settings. If both color options are checked, RGB takes precedence",
               "data": {
                 "set_brightness": " ",
                 "brightness": "Brightness (%)",
@@ -112,7 +112,6 @@
         },
         "light": {
           "title": "Settings for {light}",
-          "description": "The effect is set for this light",
           "data": {
             "effect": "Effect"
           },
