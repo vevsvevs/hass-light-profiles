@@ -73,7 +73,7 @@ _APPEARANCE = COLOR_PARAMS | {Arg.EFFECT}
 
 def _preset(data: Mapping[str, Any]) -> dict[str, Any]:
     mode = group_color_mode(data)
-    level = 0 if mode == MODE_OFF else data[BRIGHTNESS]
+    level = 0 if data.get(COLOR_MODE) == MODE_OFF else data[BRIGHTNESS]
     settings = {
         Arg.BRIGHTNESS: max(1, round(255 * level / 100)) if level else 0,
         Arg.TRANSITION: data.get(TRANSITION_MS, 0) / 1000,
@@ -104,7 +104,7 @@ class Group:
     def from_config(cls, group_id: str, data: Mapping[str, Any]) -> "Group":
         individual = individual_settings(data)
         presets = {}
-        if group_color_mode(data) != MODE_OFF and data.get(
+        if data.get(COLOR_MODE) != MODE_OFF and data.get(
             CONFIGURE_EFFECTS, bool(individual)
         ):
             for entity_id, settings in individual.items():

@@ -68,7 +68,7 @@ PRESET_FIELDS = {
     ),
     vol.Optional(COLOR_MODE): selector.SelectSelector(
         {
-            "options": [MODE_OFF, TEMPERATURE, COLOR],
+            "options": [TEMPERATURE, COLOR],
             "mode": selector.SelectSelectorMode.LIST,
             "translation_key": "group_color",
         }
@@ -429,7 +429,9 @@ class LightGroupFlow(ConfigSubentryFlow):
     ) -> SubentryFlowResult:
         errors: dict[str, str] = {}
         defaults = dict(subentry.data, name=subentry.title) if subentry else {}
-        defaults.setdefault(COLOR_MODE, group_color_mode(defaults))
+        if defaults.get(COLOR_MODE) == MODE_OFF:
+            defaults[BRIGHTNESS] = 0
+        defaults[COLOR_MODE] = group_color_mode(defaults)
         defaults.setdefault(COLOR, [255, 220, 180])
         saved = individual_settings(subentry.data) if subentry else {}
         if subentry:
@@ -443,9 +445,7 @@ class LightGroupFlow(ConfigSubentryFlow):
             data = dict(user_input)
             title = data.pop(CONF_NAME, "").strip()
             previous = subentry.data if subentry else {}
-            data.setdefault(
-                COLOR_MODE, previous.get(COLOR_MODE, group_color_mode(data))
-            )
+            data.setdefault(COLOR_MODE, group_color_mode(previous or data))
             if COLOR in previous or data[COLOR_MODE] == COLOR:
                 data.setdefault(COLOR, previous.get(COLOR, [255, 220, 180]))
             if TEMPERATURE in previous and data[COLOR_MODE] != TEMPERATURE:

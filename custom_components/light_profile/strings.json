@@ -46,14 +46,14 @@
           "data_description": {
             "name": "Enter a group name",
             "area": "Choose an area to control this group separately",
-            "brightness": "Set to 0% to turn off the lights in this group",
+            "brightness": "Brightness of 0% turns the light off",
             "temperature": "Used in color temperature mode. You can leave this empty or enter 0",
             "sources": "Choose devices or entities, including automations and scripts. Areas, floors, and labels add their sources when saved. Leave empty to apply settings regardless of the source",
             "include_ui": "Enable to apply the profile preset to commands from the Home Assistant dashboard",
             "transition_ms": "Leave blank or enter 0 for an instant transition",
             "configure_effects": "Enable to set individual light parameters. When disabled, saved individual settings are inactive",
             "color": "Used in RGB mode",
-            "color_mode": "Choose a color mode or turn off the entire group"
+            "color_mode": "Choose color temperature or RGB"
           }
         },
         "reconfigure": {
@@ -75,14 +75,14 @@
           "data_description": {
             "name": "Entity ID: {identifier}",
             "area": "Choose an area to control this group separately",
-            "brightness": "Set to 0% to turn off the lights in this group",
+            "brightness": "Brightness of 0% turns the light off",
             "temperature": "Used in color temperature mode. You can leave this empty or enter 0",
             "sources": "Choose devices or entities, including automations and scripts. Areas, floors, and labels add their sources when saved. Leave empty to apply settings regardless of the source",
             "include_ui": "Enable to apply the profile preset to commands from the Home Assistant dashboard",
             "transition_ms": "Leave blank or enter 0 for an instant transition",
             "configure_effects": "Enable to set individual light parameters. When disabled, saved individual settings are inactive",
             "color": "Used in RGB mode",
-            "color_mode": "Choose a color mode or turn off the entire group"
+            "color_mode": "Choose color temperature or RGB"
           }
         },
         "individual": {
@@ -104,6 +104,7 @@
             "effect": "Effect"
           },
           "data_description": {
+            "brightness": "Brightness of 0% turns the light off",
             "effect": "Static color and temperature are skipped while an effect is active"
           }
         }
@@ -158,7 +159,6 @@
     },
     "group_color": {
       "options": {
-        "off": "Turn off lights",
         "temperature": "Color temperature",
         "color": "RGB"
       }

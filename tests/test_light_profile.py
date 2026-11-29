@@ -593,7 +593,7 @@ async def test_russian_form_labels_and_independent_interface_option(ha):
     assert list(schema)[-2:] == ["include_ui", "configure_effects"]
     mode = schema["color_mode"].serialize()["selector"]["select"]
     assert mode["mode"] == "list"
-    assert mode["options"] == ["off", "temperature", "color"]
+    assert mode["options"] == ["temperature", "color"]
     assert isinstance(
         next(field for field in schema if field == "brightness"), vol.Optional
     )
@@ -604,6 +604,15 @@ async def test_russian_form_labels_and_independent_interface_option(ha):
     assert f"{prefix}.description" not in labels
     assert labels[f"{prefix}.data.temperature"] == "Цветовая температура (K)"
     assert labels[f"{prefix}.data.transition_ms"] == "Длительность перехода (мсек)"
+    brightness_hint = labels[f"{prefix}.data_description.brightness"]
+    assert brightness_hint == "Яркость 0% выключает светильник"
+    for step in ("reconfigure", "light"):
+        assert (
+            labels[
+                f"component.{DOMAIN}.config_subentries.{GROUP}.step.{step}.data_description.brightness"
+            ]
+            == brightness_hint
+        )
     assert labels[f"{prefix}.data_description.name"] == "Введите имя группы"
     assert (
         labels[
@@ -1744,9 +1753,7 @@ async def test_group_color_mode_keeps_both_values_and_can_turn_lights_off(ha):
     off_data = {
         key: value for key, value in data.items() if key not in ("color", "temperature")
     }
-    result = await configure_group(
-        hass, form["flow_id"], off_data | {"color_mode": "off"}
-    )
+    result = await configure_group(hass, form["flow_id"], off_data | {"brightness": 0})
     assert result["reason"] == "reconfigure_successful"
     await hass.async_block_till_done()
     assert hass.states.is_state(MIRROR, STATE_OFF)

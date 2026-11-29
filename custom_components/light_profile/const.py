@@ -45,7 +45,7 @@ def group_switch_id(entry_id: str, group_id: str) -> str:
 
 def group_color_mode(settings: Mapping[str, Any]) -> str:
     """Use the explicit mode or interpret an existing group preset."""
-    return settings.get(
-        COLOR_MODE,
-        COLOR if COLOR in settings and not settings.get(TEMPERATURE) else TEMPERATURE,
-    )
+    mode = settings.get(COLOR_MODE)
+    if mode in (TEMPERATURE, COLOR):
+        return mode
+    return COLOR if COLOR in settings and not settings.get(TEMPERATURE) else TEMPERATURE
