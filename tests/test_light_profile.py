@@ -589,7 +589,11 @@ async def test_russian_form_labels_and_independent_interface_option(ha):
         (entry.entry_id, GROUP), context={"source": "user"}
     )
     schema = form["data_schema"].schema
-    assert "color" not in schema
+    assert "color" in schema
+    assert list(schema)[-2:] == ["include_ui", "configure_effects"]
+    mode = schema["color_mode"].serialize()["selector"]["select"]
+    assert mode["mode"] == "list"
+    assert mode["options"] == ["off", "temperature", "color"]
     assert isinstance(
         next(field for field in schema if field == "brightness"), vol.Optional
     )
@@ -1704,3 +1708,71 @@ async def test_individual_preset_applies_only_to_selected_light_and_restores(ha)
             "brightness": 190,
             "color_temp_kelvin": 4000,
         }
+
+
+@pytest.mark.asyncio
+async def test_group_color_mode_keeps_both_values_and_can_turn_lights_off(ha):
+    hass, lights = ha
+    entry = await install(hass)
+    data = {
+        "name": "Room",
+        "lights": [MIRROR],
+        "brightness": 20,
+        "color_mode": "color",
+        "color": [12, 24, 36],
+        "temperature": 2200,
+        "transition_ms": 250,
+    }
+    result = await add_group(hass, entry, data)
+    assert result["type"] == data_entry_flow.FlowResultType.CREATE_ENTRY
+    group = next(iter(entry.subentries.values()))
+    context = {"source": "reconfigure", "subentry_id": group.subentry_id}
+    target = {"entity_id": MIRROR}
+    await action(hass, "turn_on", target, {"brightness": 190})
+    await action(
+        hass, "turn_on", {"entity_id": profile_switch(hass, entry)}, domain="switch"
+    )
+    assert lights[MIRROR].calls[-1] == {
+        "brightness": 51,
+        "rgb_color": (12, 24, 36),
+        "transition": 0.25,
+    }
+
+    form = await hass.config_entries.subentries.async_init(
+        (entry.entry_id, GROUP), context=context
+    )
+    off_data = {
+        key: value for key, value in data.items() if key not in ("color", "temperature")
+    }
+    result = await configure_group(
+        hass, form["flow_id"], off_data | {"color_mode": "off"}
+    )
+    assert result["reason"] == "reconfigure_successful"
+    await hass.async_block_till_done()
+    assert hass.states.is_state(MIRROR, STATE_OFF)
+    assert lights[MIRROR].off_calls[-1] == {"transition": 0.25}
+
+    form = await hass.config_entries.subentries.async_init(
+        (entry.entry_id, GROUP), context=context
+    )
+    fields = form["data_schema"].schema
+    assert next(field for field in fields if field == "color").description[
+        "suggested_value"
+    ] == [12, 24, 36]
+    assert (
+        next(field for field in fields if field == "temperature").description[
+            "suggested_value"
+        ]
+        == 2200
+    )
+    result = await configure_group(
+        hass, form["flow_id"], data | {"color_mode": "temperature"}
+    )
+    assert result["reason"] == "reconfigure_successful"
+    await hass.async_block_till_done()
+    assert hass.states.is_state(MIRROR, STATE_ON)
+    assert lights[MIRROR].calls[-1] == {
+        "brightness": 51,
+        "color_temp_kelvin": 2200,
+        "transition": 0.25,
+    }

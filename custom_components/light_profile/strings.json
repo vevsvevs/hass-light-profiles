@@ -35,7 +35,9 @@
             "enabled": "Group enabled",
             "lights": "Lights",
             "brightness": "Brightness",
+            "color_mode": "Color setting",
             "temperature": "Color temperature (K)",
+            "color": "RGB color",
             "sources": "Turn-on source filter",
             "include_ui": "Apply settings when turned on from the interface",
             "transition_ms": "Transition duration (ms)",
@@ -45,11 +47,13 @@
             "name": "Enter a group name",
             "area": "Choose an area to control this group separately",
             "brightness": "Set to 0% to turn off the lights in this group",
-            "temperature": "Leave empty or enter 0 to omit the group color temperature",
+            "temperature": "Used in color temperature mode. You can leave this empty or enter 0",
             "sources": "Choose devices or entities, including automations and scripts. Areas, floors, and labels add their sources when saved. Leave empty to apply settings regardless of the source",
             "include_ui": "Enable to apply the profile preset to commands from the Home Assistant dashboard",
             "transition_ms": "Leave blank or enter 0 for an instant transition",
-            "configure_effects": "Enable to set individual light parameters. When disabled, saved individual settings are inactive"
+            "configure_effects": "Enable to set individual light parameters. When disabled, saved individual settings are inactive",
+            "color": "Used in RGB mode",
+            "color_mode": "Choose a color mode or turn off the entire group"
           }
         },
         "reconfigure": {
@@ -60,7 +64,9 @@
             "enabled": "Group enabled",
             "lights": "Lights",
             "brightness": "Brightness",
+            "color_mode": "Color setting",
             "temperature": "Color temperature (K)",
+            "color": "RGB color",
             "sources": "Turn-on source filter",
             "include_ui": "Apply settings when turned on from the interface",
             "transition_ms": "Transition duration (ms)",
@@ -70,11 +76,13 @@
             "name": "Entity ID: {identifier}",
             "area": "Choose an area to control this group separately",
             "brightness": "Set to 0% to turn off the lights in this group",
-            "temperature": "Leave empty or enter 0 to omit the group color temperature",
+            "temperature": "Used in color temperature mode. You can leave this empty or enter 0",
             "sources": "Choose devices or entities, including automations and scripts. Areas, floors, and labels add their sources when saved. Leave empty to apply settings regardless of the source",
             "include_ui": "Enable to apply the profile preset to commands from the Home Assistant dashboard",
             "transition_ms": "Leave blank or enter 0 for an instant transition",
-            "configure_effects": "Enable to set individual light parameters. When disabled, saved individual settings are inactive"
+            "configure_effects": "Enable to set individual light parameters. When disabled, saved individual settings are inactive",
+            "color": "Used in RGB mode",
+            "color_mode": "Choose a color mode or turn off the entire group"
           }
         },
         "individual": {
@@ -146,6 +154,13 @@
         "group": "Use group color",
         "temperature": "Color temperature",
         "color": "RGB color"
+      }
+    },
+    "group_color": {
+      "options": {
+        "off": "Turn off lights",
+        "temperature": "Color temperature",
+        "color": "RGB"
       }
     }
   }

@@ -37,6 +37,7 @@ from homeassistant.helpers.translation import async_get_translations
 from .const import (
     BRIGHTNESS,
     COLOR,
+    COLOR_MODE,
     CONFIGURE_EFFECTS,
     DEVICE_PREFIX,
     DOMAIN,
@@ -49,11 +50,13 @@ from .const import (
     INCLUDE_UI,
     INDIVIDUAL,
     LIGHTS,
+    MODE_OFF,
     PRIORITY,
     SOURCES,
     SWITCH_CODE,
     TEMPERATURE,
     TRANSITION_MS,
+    group_color_mode,
     group_switch_id,
     switch_object_id,
 )
@@ -63,9 +66,17 @@ PRESET_FIELDS = {
     vol.Optional(BRIGHTNESS, default=10): selector.NumberSelector(
         {"min": 0, "max": 100, "unit_of_measurement": "%"}
     ),
+    vol.Optional(COLOR_MODE): selector.SelectSelector(
+        {
+            "options": [MODE_OFF, TEMPERATURE, COLOR],
+            "mode": selector.SelectSelectorMode.LIST,
+            "translation_key": "group_color",
+        }
+    ),
     vol.Optional(TEMPERATURE): selector.NumberSelector(
         {"min": 0, "max": 10000, "mode": "box"}
     ),
+    vol.Optional(COLOR): selector.ColorRGBSelector(),
     vol.Optional(TRANSITION_MS): selector.NumberSelector(
         {"min": 0, "max": 60_000, "step": 1, "mode": "box"}
     ),
@@ -418,6 +429,8 @@ class LightGroupFlow(ConfigSubentryFlow):
     ) -> SubentryFlowResult:
         errors: dict[str, str] = {}
         defaults = dict(subentry.data, name=subentry.title) if subentry else {}
+        defaults.setdefault(COLOR_MODE, group_color_mode(defaults))
+        defaults.setdefault(COLOR, [255, 220, 180])
         saved = individual_settings(subentry.data) if subentry else {}
         if subentry:
             defaults.setdefault(CONFIGURE_EFFECTS, bool(saved))
@@ -429,6 +442,14 @@ class LightGroupFlow(ConfigSubentryFlow):
             defaults = user_input
             data = dict(user_input)
             title = data.pop(CONF_NAME, "").strip()
+            previous = subentry.data if subentry else {}
+            data.setdefault(
+                COLOR_MODE, previous.get(COLOR_MODE, group_color_mode(data))
+            )
+            if COLOR in previous or data[COLOR_MODE] == COLOR:
+                data.setdefault(COLOR, previous.get(COLOR, [255, 220, 180]))
+            if TEMPERATURE in previous and data[COLOR_MODE] != TEMPERATURE:
+                data.setdefault(TEMPERATURE, previous[TEMPERATURE])
             try:
                 data[LIGHTS] = _selected_lights(self.hass, data.get(LIGHTS, {}))
             except vol.Invalid:
@@ -514,7 +535,6 @@ class LightGroupFlow(ConfigSubentryFlow):
             vol.Optional(LIGHTS): selector.TargetSelector(
                 {"entity": {"domain": "light"}, "primary_entities_only": False}
             ),
-            vol.Optional(CONFIGURE_EFFECTS, default=False): selector.BooleanSelector(),
         }
         schema = vol.Schema(
             {
@@ -524,6 +544,9 @@ class LightGroupFlow(ConfigSubentryFlow):
                     {"primary_entities_only": False}
                 ),
                 vol.Optional(INCLUDE_UI, default=False): selector.BooleanSelector(),
+                vol.Optional(
+                    CONFIGURE_EFFECTS, default=False
+                ): selector.BooleanSelector(),
             }
         )
         placeholders = None

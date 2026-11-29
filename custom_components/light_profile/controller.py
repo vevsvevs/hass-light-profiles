@@ -40,6 +40,7 @@ from homeassistant.helpers.storage import Store
 from .const import (
     BRIGHTNESS,
     COLOR,
+    COLOR_MODE,
     CONFIGURE_EFFECTS,
     DOMAIN,
     EFFECT,
@@ -47,10 +48,12 @@ from .const import (
     GROUP_ENABLED,
     INCLUDE_UI,
     LIGHTS,
+    MODE_OFF,
     PROFILE_STATE_UPDATED,
     SOURCES,
     TEMPERATURE,
     TRANSITION_MS,
+    group_color_mode,
 )
 from .daylight import (
     COLOR_PARAMS,
@@ -69,15 +72,16 @@ _APPEARANCE = COLOR_PARAMS | {Arg.EFFECT}
 
 
 def _preset(data: Mapping[str, Any]) -> dict[str, Any]:
-    level = data[BRIGHTNESS]
+    mode = group_color_mode(data)
+    level = 0 if mode == MODE_OFF else data[BRIGHTNESS]
     settings = {
         Arg.BRIGHTNESS: max(1, round(255 * level / 100)) if level else 0,
         Arg.TRANSITION: data.get(TRANSITION_MS, 0) / 1000,
     }
     if level:
-        if temperature := data.get(TEMPERATURE):
+        if mode == TEMPERATURE and (temperature := data.get(TEMPERATURE)):
             settings[Arg.COLOR_TEMP_KELVIN] = int(temperature)
-        elif COLOR in data:
+        elif mode == COLOR and COLOR in data:
             settings[Arg.RGB_COLOR] = tuple(data[COLOR])
         if effect := data.get(EFFECT):
             settings[Arg.EFFECT] = effect
@@ -100,11 +104,15 @@ class Group:
     def from_config(cls, group_id: str, data: Mapping[str, Any]) -> "Group":
         individual = individual_settings(data)
         presets = {}
-        if data.get(CONFIGURE_EFFECTS, bool(individual)):
+        if group_color_mode(data) != MODE_OFF and data.get(
+            CONFIGURE_EFFECTS, bool(individual)
+        ):
             for entity_id, settings in individual.items():
                 merged = {**data, **settings}
-                if COLOR in settings:
-                    merged[TEMPERATURE] = 0
+                if TEMPERATURE in settings:
+                    merged[COLOR_MODE] = TEMPERATURE
+                elif COLOR in settings:
+                    merged[COLOR_MODE] = COLOR
                 presets[entity_id] = _preset(merged)
         return cls(
             frozenset(data[LIGHTS]),
