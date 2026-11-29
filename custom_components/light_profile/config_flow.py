@@ -38,7 +38,6 @@ from homeassistant.helpers.translation import async_get_translations
 from .const import (
     BRIGHTNESS,
     COLOR,
-    COLOR_MODE,
     CONFIGURE_EFFECTS,
     DEVICE_PREFIX,
     DOMAIN,
@@ -53,7 +52,6 @@ from .const import (
     LIGHTING,
     LIGHTING_FIELDS,
     LIGHTS,
-    MODE_OFF,
     PRIORITY,
     SOURCES,
     SWITCH_CODE,
@@ -65,9 +63,8 @@ from .const import (
 )
 from .daylight import available_effects, individual_settings
 
-BRIGHTNESS_SELECTOR = selector.NumberSelector({"min": 0, "max": 100, "mode": "box"})
-
 LIGHTING_SELECTORS = {
+    BRIGHTNESS: selector.NumberSelector({"min": 0, "max": 100, "mode": "box"}),
     TEMPERATURE: selector.NumberSelector({"min": 1000, "max": 10000, "mode": "box"}),
     COLOR: selector.ColorRGBSelector(),
     TRANSITION_MS: selector.NumberSelector(
@@ -75,6 +72,7 @@ LIGHTING_SELECTORS = {
     ),
 }
 LIGHTING_LABELS = {
+    BRIGHTNESS: "Set brightness",
     TEMPERATURE: "Set color temperature",
     COLOR: "Set RGB color",
     TRANSITION_MS: "Set transition time",
@@ -364,25 +362,21 @@ class LightGroupFlow(ConfigSubentryFlow):
         modes = attrs.get("supported_color_modes") or ()
         features = attrs.get("supported_features")
         fields = {}
-        if not modes or brightness_supported(modes) or BRIGHTNESS in saved:
-            fields[vol.Optional(BRIGHTNESS)] = BRIGHTNESS_SELECTOR
         # Core can convert between color temperature and RGB-capable modes.
         supports_color = (
             not modes or ColorMode.COLOR_TEMP in modes or color_supported(modes)
         )
         saved_lighting = lighting_flags(saved)
         defaults = {**saved, LIGHTING: saved_lighting}
+        supported = {
+            BRIGHTNESS: not modes or brightness_supported(modes),
+            TEMPERATURE: supports_color,
+            COLOR: supports_color,
+            TRANSITION_MS: features is None or features & LightEntityFeature.TRANSITION,
+        }
         lighting_keys = [
-            key
-            for key in (TEMPERATURE, COLOR)
-            if supports_color or key in saved_lighting
+            key for key in LIGHTING_FIELDS if supported[key] or key in saved_lighting
         ]
-        if (
-            features is None
-            or features & LightEntityFeature.TRANSITION
-            or TRANSITION_MS in saved_lighting
-        ):
-            lighting_keys.append(TRANSITION_MS)
         if lighting_keys:
             fields[vol.Optional(LIGHTING)] = await _lighting_section(
                 self.hass, self._language, lighting_keys
@@ -413,11 +407,9 @@ class LightGroupFlow(ConfigSubentryFlow):
             lighting = user_input.get(LIGHTING, {})
             errors = _lighting_errors(lighting)
             if not errors:
-                settings = {
-                    key: user_input[key]
-                    for key in (BRIGHTNESS, EFFECT)
-                    if key in user_input and (key != EFFECT or user_input[key])
-                }
+                settings = (
+                    {EFFECT: effect} if (effect := user_input.get(EFFECT)) else {}
+                )
                 if any(key in lighting for key in LIGHTING_FIELDS):
                     settings[LIGHTING] = lighting
                 if settings:
@@ -446,10 +438,9 @@ class LightGroupFlow(ConfigSubentryFlow):
     ) -> SubentryFlowResult:
         errors: dict[str, str] = {}
         defaults = dict(subentry.data, name=subentry.title) if subentry else {}
-        if defaults.get(COLOR_MODE) == MODE_OFF:
-            defaults[BRIGHTNESS] = 0
         defaults[LIGHTING] = lighting_flags(defaults, group=True) if subentry else {}
         defaults[LIGHTING].setdefault(COLOR, [255, 220, 180])
+        defaults[LIGHTING].setdefault(BRIGHTNESS, 10)
         saved = individual_settings(subentry.data) if subentry else {}
         if subentry:
             defaults.setdefault(CONFIGURE_EFFECTS, bool(saved))
@@ -541,8 +532,8 @@ class LightGroupFlow(ConfigSubentryFlow):
 
         fields = {
             vol.Optional(CONF_NAME): selector.TextSelector(),
-            vol.Optional(GROUP_ENABLED, default=True): selector.BooleanSelector(),
             vol.Optional(GROUP_AREA): selector.AreaSelector(),
+            vol.Optional(GROUP_ENABLED, default=True): selector.BooleanSelector(),
             vol.Optional(LIGHTS): selector.TargetSelector(
                 {"entity": {"domain": "light"}, "primary_entities_only": False}
             ),
@@ -550,7 +541,6 @@ class LightGroupFlow(ConfigSubentryFlow):
         schema = vol.Schema(
             {
                 **fields,
-                vol.Optional(BRIGHTNESS, default=10): BRIGHTNESS_SELECTOR,
                 vol.Optional(LIGHTING): await _lighting_section(
                     self.hass, await _form_language(self.hass)
                 ),

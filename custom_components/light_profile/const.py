@@ -22,7 +22,7 @@ COLOR = "color"
 COLOR_MODE = "color_mode"
 MODE_OFF = "off"
 TRANSITION_MS = "transition_ms"
-LIGHTING_FIELDS = (TEMPERATURE, COLOR, TRANSITION_MS)
+LIGHTING_FIELDS = (BRIGHTNESS, TEMPERATURE, COLOR, TRANSITION_MS)
 EFFECT = "effect"
 EFFECTS = "effects"
 INDIVIDUAL = "individual"
@@ -57,15 +57,21 @@ def lighting_flags(
     settings: Mapping[str, Any], *, group: bool = False
 ) -> dict[str, Any]:
     """Return the saved controls or express an existing preset as checked fields."""
+    if group and settings.get(COLOR_MODE) == MODE_OFF:
+        settings = {**settings, BRIGHTNESS: 0}
     if LIGHTING in settings:
-        return dict(settings[LIGHTING])
+        result = dict(settings[LIGHTING])
+        if BRIGHTNESS in settings:
+            result[BRIGHTNESS] = settings[BRIGHTNESS]
+            result[f"set_{BRIGHTNESS}"] = ["enabled"]
+        return result
 
     mode = group_color_mode(settings) if group else None
     result = {}
     for key in LIGHTING_FIELDS:
         if key in settings and (key != TEMPERATURE or settings[key]):
             result[key] = settings[key]
-            if mode is None or key == TRANSITION_MS or key == mode:
+            if mode is None or key in (BRIGHTNESS, TRANSITION_MS, mode):
                 result[f"set_{key}"] = ["enabled"]
     if group and TRANSITION_MS not in result:
         result[TRANSITION_MS] = 0

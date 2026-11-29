@@ -6,7 +6,7 @@ Light Profiles is a custom Home Assistant integration that applies lighting pres
 
 ## What it does
 
-- Sets brightness per group. Check the options you want the profile to apply for color temperature, RGB color, and transition time. RGB takes precedence when both color options are checked. A brightness of 0% turns lights off. Enable individual settings to override brightness, color temperature or RGB, and transition, or choose an effect for a compatible light. The light list lets you edit just the lights that need overrides.
+- Check the lighting options you want the group to apply. With brightness unchecked, each light keeps its brightness from before the profile was enabled. RGB takes precedence when both color options are checked. A brightness of 0% turns lights off. Enable individual settings to override brightness, color temperature or RGB, and transition, or choose an effect for a compatible light. The light list lets you edit just the lights that need overrides.
 - Set brightness to 0% to turn off lights in a group when the profile takes over and keep them off on matching turn-on commands.
 - Temporarily disable individual groups from their settings while keeping the rest of the profile active.
 - Filters turn-on commands by device, entity, automation, or script. Commands from the Home Assistant interface are controlled separately.

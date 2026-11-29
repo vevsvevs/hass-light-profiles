@@ -34,7 +34,6 @@
             "area": "Area",
             "enabled": "Group enabled",
             "lights": "Lights",
-            "brightness": "Brightness (%)",
             "sources": "Turn-on source filter",
             "include_ui": "Apply settings when turned on from the interface",
             "configure_effects": "Individual light settings"
@@ -42,7 +41,6 @@
           "data_description": {
             "name": "Enter a group name",
             "area": "Choose an area to control this group separately",
-            "brightness": "Brightness of 0% turns the light off",
             "sources": "Choose devices or entities, including automations and scripts. Areas, floors, and labels add their sources when saved. Leave empty to apply settings regardless of the source",
             "include_ui": "Enable to apply the profile preset to commands from the Home Assistant dashboard",
             "configure_effects": "Enable to set individual light parameters. When disabled, saved individual settings are inactive"
@@ -50,14 +48,19 @@
           "sections": {
             "lighting": {
               "name": "Lighting mode",
-              "description": "If both color options are checked, RGB takes precedence",
+              "description": "When brightness is unchecked, the brightness from before the profile was enabled is kept. If both color options are checked, RGB takes precedence",
               "data": {
+                "set_brightness": " ",
+                "brightness": "Brightness (%)",
                 "set_temperature": " ",
                 "temperature": "Color temperature (K)",
                 "set_color": " ",
                 "color": "RGB color",
                 "set_transition_ms": " ",
                 "transition_ms": "Transition duration (ms)"
+              },
+              "data_description": {
+                "brightness": "Brightness of 0% turns the light off"
               }
             }
           }
@@ -69,7 +72,6 @@
             "area": "Area",
             "enabled": "Group enabled",
             "lights": "Lights",
-            "brightness": "Brightness (%)",
             "sources": "Turn-on source filter",
             "include_ui": "Apply settings when turned on from the interface",
             "configure_effects": "Individual light settings"
@@ -77,7 +79,6 @@
           "data_description": {
             "name": "Entity ID: {identifier}",
             "area": "Choose an area to control this group separately",
-            "brightness": "Brightness of 0% turns the light off",
             "sources": "Choose devices or entities, including automations and scripts. Areas, floors, and labels add their sources when saved. Leave empty to apply settings regardless of the source",
             "include_ui": "Enable to apply the profile preset to commands from the Home Assistant dashboard",
             "configure_effects": "Enable to set individual light parameters. When disabled, saved individual settings are inactive"
@@ -85,14 +86,19 @@
           "sections": {
             "lighting": {
               "name": "Lighting mode",
-              "description": "If both color options are checked, RGB takes precedence",
+              "description": "When brightness is unchecked, the brightness from before the profile was enabled is kept. If both color options are checked, RGB takes precedence",
               "data": {
+                "set_brightness": " ",
+                "brightness": "Brightness (%)",
                 "set_temperature": " ",
                 "temperature": "Color temperature (K)",
                 "set_color": " ",
                 "color": "RGB color",
                 "set_transition_ms": " ",
                 "transition_ms": "Transition duration (ms)"
+              },
+              "data_description": {
+                "brightness": "Brightness of 0% turns the light off"
               }
             }
           }
@@ -106,26 +112,29 @@
         },
         "light": {
           "title": "Settings for {light}",
-          "description": "A blank brightness field and unchecked options use the group settings. The effect is set for this light",
+          "description": "The effect is set for this light",
           "data": {
-            "brightness": "Brightness (%)",
             "effect": "Effect"
           },
           "data_description": {
-            "brightness": "Brightness of 0% turns the light off",
             "effect": "Static color and temperature are skipped while an effect is active"
           },
           "sections": {
             "lighting": {
               "name": "Lighting mode",
-              "description": "If both color options are checked, RGB takes precedence",
+              "description": "Unchecked options use the group settings. If both color options are checked, RGB takes precedence",
               "data": {
+                "set_brightness": " ",
+                "brightness": "Brightness (%)",
                 "set_temperature": " ",
                 "temperature": "Color temperature (K)",
                 "set_color": " ",
                 "color": "RGB color",
                 "set_transition_ms": " ",
                 "transition_ms": "Transition duration (ms)"
+              },
+              "data_description": {
+                "brightness": "Brightness of 0% turns the light off"
               }
             }
           }
@@ -173,6 +182,7 @@
     },
     "lighting": {
       "options": {
+        "set_brightness": "Set brightness",
         "set_temperature": "Set color temperature",
         "set_color": "Set RGB color",
         "set_transition_ms": "Set transition time"

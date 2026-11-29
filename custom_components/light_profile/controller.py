@@ -72,11 +72,13 @@ _APPEARANCE = COLOR_PARAMS | {Arg.EFFECT}
 
 
 def _preset(data: Mapping[str, Any]) -> dict[str, Any]:
-    level = data[BRIGHTNESS]
-    settings = {Arg.BRIGHTNESS: max(1, round(255 * level / 100)) if level else 0}
+    level = data.get(BRIGHTNESS)
+    settings = {}
+    if level is not None:
+        settings[Arg.BRIGHTNESS] = max(1, round(255 * level / 100)) if level else 0
     if TRANSITION_MS in data:
         settings[Arg.TRANSITION] = data[TRANSITION_MS] / 1000
-    if level:
+    if level != 0:
         if temperature := data.get(TEMPERATURE):
             settings[Arg.COLOR_TEMP_KELVIN] = int(temperature)
         elif COLOR in data:
@@ -101,8 +103,7 @@ class Group:
     @classmethod
     def from_config(cls, group_id: str, data: Mapping[str, Any]) -> "Group":
         individual = individual_settings(data)
-        brightness = data[BRIGHTNESS] if data.get(COLOR_MODE) != MODE_OFF else 0
-        group = {BRIGHTNESS: brightness, **lighting_values(data, group=True)}
+        group = lighting_values(data, group=True)
         presets = {}
         if data.get(COLOR_MODE) != MODE_OFF and data.get(
             CONFIGURE_EFFECTS, bool(individual)
@@ -114,9 +115,8 @@ class Group:
                     merged.pop(COLOR, None)
                 elif COLOR in overrides:
                     merged.pop(TEMPERATURE, None)
-                for key in (BRIGHTNESS, EFFECT):
-                    if key in settings:
-                        merged[key] = settings[key]
+                if EFFECT in settings:
+                    merged[EFFECT] = settings[EFFECT]
                 presets[entity_id] = _preset(merged)
         return cls(
             frozenset(data[LIGHTS]),
@@ -167,6 +167,7 @@ class LightProfiles:
         self._last_day: dict[str, dict[str, Any]] = {}
         self._desired_settings: dict[str, dict[str, Any]] = {}
         self._desired_power: dict[str, bool] = {}
+        self._initial_brightness: dict[str, int] = {}
         self._pending: dict[str, dict[str, Any]] = {}
         self._applied: dict[str, str] = {}
         self._lock = asyncio.Lock()
@@ -188,6 +189,7 @@ class LightProfiles:
             )
             self._applied = data["applied"]
             self._desired_power = data.get("desired_power", {})
+            self._initial_brightness = data.get("initial_brightness", {})
 
     @callback
     def _storage_data(self) -> dict[str, Any]:
@@ -197,6 +199,7 @@ class LightProfiles:
             "last_day": dict(self._last_day),
             "baseline": dict(self._desired_settings),
             "desired_power": dict(self._desired_power),
+            "initial_brightness": dict(self._initial_brightness),
             "pending": dict(self._pending),
             "applied": dict(self._applied),
         }
@@ -275,6 +278,7 @@ class LightProfiles:
                 self._last_day.clear()
                 self._desired_settings.clear()
                 self._desired_power.clear()
+                self._initial_brightness.clear()
                 self._pending.clear()
                 self._applied.clear()
                 await self._store.async_remove()
@@ -356,11 +360,14 @@ class LightProfiles:
                     saved = self._last_day.get(entity_id) or current
             if saved:
                 self._desired_settings[entity_id] = saved
+                if level := saved.get(Arg.BRIGHTNESS, saved.get(Arg.WHITE)):
+                    self._initial_brightness.setdefault(entity_id, level)
 
         removed = previous.keys() - next_lights.keys()
         targets = {}
         wake = set()
         for entity_id in removed:
+            self._initial_brightness.pop(entity_id, None)
             saved = self._desired_settings.pop(entity_id, None)
             desired_on = self._desired_power.pop(entity_id, None)
             if self._applied.pop(entity_id, None) is None:
@@ -394,11 +401,13 @@ class LightProfiles:
                     and preset == old_preset
                 ):
                     continue
-                targets[entity_id] = self._with_handoff(entity_id, preset)
+                targets[entity_id] = self._with_initial_brightness(
+                    entity_id, self._with_handoff(entity_id, preset)
+                )
                 if (
                     old_preset is not None
-                    and old_preset[Arg.BRIGHTNESS] == 0
-                    and preset[Arg.BRIGHTNESS] != 0
+                    and old_preset.get(Arg.BRIGHTNESS) == 0
+                    and preset.get(Arg.BRIGHTNESS) != 0
                     and self._desired_power.get(entity_id)
                     and entity_id in self._applied
                 ):
@@ -494,7 +503,7 @@ class LightProfiles:
     @callback
     def _mark_applied(self, entity_id: str, preset: Mapping[str, Any]) -> None:
         appearance = ""
-        if preset[Arg.BRIGHTNESS] == 0:
+        if preset.get(Arg.BRIGHTNESS) == 0:
             appearance = self._applied.get(entity_id, "")
         elif Arg.EFFECT in preset:
             appearance = Arg.EFFECT
@@ -504,10 +513,21 @@ class LightProfiles:
             self._applied[entity_id] = appearance
             self._store.async_delay_save(self._storage_data, 5)
 
+    def _with_initial_brightness(
+        self, entity_id: str, preset: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Keep the brightness captured before the first active profile."""
+        if (
+            Arg.BRIGHTNESS not in preset
+            and (level := self._initial_brightness.get(entity_id)) is not None
+        ):
+            return {**preset, Arg.BRIGHTNESS: level}
+        return preset
+
     def _with_handoff(self, entity_id: str, preset: dict[str, Any]) -> dict[str, Any]:
         """Clear the previous profile's appearance when the winner changes it."""
         previous = self._applied.get(entity_id)
-        if not previous or Arg.EFFECT in preset or preset[Arg.BRIGHTNESS] == 0:
+        if not previous or Arg.EFFECT in preset or preset.get(Arg.BRIGHTNESS) == 0:
             return preset
         effects = available_effects(self.hass.states.get(entity_id)) or ()
         if not COLOR_PARAMS.intersection(preset):
@@ -614,7 +634,11 @@ class LightProfiles:
                             else self._with_handoff(entity_id, preset)
                         )
                         self._mark_applied(entity_id, preset)
-                        call = _with_preset(call, params, settings)
+                        call = _with_preset(
+                            call,
+                            params,
+                            self._with_initial_brightness(entity_id, settings),
+                        )
                 elif saved := self._pending.get(entity_id):
                     call = _with_params(call, restore_missing(params, saved))
 
@@ -686,19 +710,20 @@ def _requests_off(params: Mapping[str, Any]) -> bool:
 def _with_preset(
     call: ServiceCall, params: dict[str, Any], preset: dict[str, Any]
 ) -> ServiceCall:
-    if preset[Arg.BRIGHTNESS] == 0:
+    if preset.get(Arg.BRIGHTNESS) == 0:
         # Core treats zero brightness as a turn-off request for this light.
         if Arg.TRANSITION in params:
             preset = {Arg.TRANSITION: params[Arg.TRANSITION], **preset}
         return _with_params(call, preset)
     new_params = dict(params)
-    for key in (Arg.BRIGHTNESS_PCT, Arg.BRIGHTNESS_STEP, Arg.BRIGHTNESS_STEP_PCT):
-        new_params.pop(key, None)
+    if Arg.BRIGHTNESS in preset:
+        for key in (Arg.BRIGHTNESS_PCT, Arg.BRIGHTNESS_STEP, Arg.BRIGHTNESS_STEP_PCT):
+            new_params.pop(key, None)
     if Arg.EFFECT in preset or COLOR_PARAMS.intersection(preset):
         for key in COLOR_PARAMS:
             new_params.pop(key, None)
         new_params.pop(Arg.EFFECT, None)
-    elif Arg.WHITE in new_params:
+    elif Arg.WHITE in new_params and Arg.BRIGHTNESS in preset:
         # The white argument also carries a brightness value.
         new_params[Arg.WHITE] = preset[Arg.BRIGHTNESS]
         preset = {key: value for key, value in preset.items() if key != Arg.BRIGHTNESS}
