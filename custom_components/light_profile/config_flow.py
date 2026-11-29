@@ -62,10 +62,10 @@ from .const import (
 )
 from .daylight import available_effects, individual_settings
 
+BRIGHTNESS_SELECTOR = selector.NumberSelector({"min": 0, "max": 100, "mode": "box"})
+
 PRESET_FIELDS = {
-    vol.Optional(BRIGHTNESS, default=10): selector.NumberSelector(
-        {"min": 0, "max": 100, "unit_of_measurement": "%"}
-    ),
+    vol.Optional(BRIGHTNESS, default=10): BRIGHTNESS_SELECTOR,
     vol.Optional(COLOR_MODE): selector.SelectSelector(
         {
             "options": [TEMPERATURE, COLOR],
@@ -339,13 +339,15 @@ class LightGroupFlow(ConfigSubentryFlow):
         features = attrs.get("supported_features")
         fields = {}
         if not modes or brightness_supported(modes) or BRIGHTNESS in saved:
-            fields[vol.Optional(BRIGHTNESS)] = selector.NumberSelector(
-                {"min": 0, "max": 100, "mode": "box"}
-            )
+            fields[vol.Optional(BRIGHTNESS)] = BRIGHTNESS_SELECTOR
+        # Core can convert between color temperature and RGB-capable modes.
+        supports_color = (
+            not modes or ColorMode.COLOR_TEMP in modes or color_supported(modes)
+        )
         color_modes = ["group"]
-        if not modes or ColorMode.COLOR_TEMP in modes or TEMPERATURE in saved:
+        if supports_color or TEMPERATURE in saved:
             color_modes.append(TEMPERATURE)
-        if not modes or color_supported(modes) or COLOR in saved:
+        if supports_color or COLOR in saved:
             color_modes.append(COLOR)
         defaults = {
             **saved,
@@ -356,7 +358,11 @@ class LightGroupFlow(ConfigSubentryFlow):
         if len(color_modes) > 1:
             fields[vol.Optional("color_mode", default="group")] = (
                 selector.SelectSelector(
-                    {"options": color_modes, "translation_key": "individual_color"}
+                    {
+                        "options": color_modes,
+                        "mode": selector.SelectSelectorMode.LIST,
+                        "translation_key": "individual_color",
+                    }
                 )
             )
         if TEMPERATURE in color_modes:

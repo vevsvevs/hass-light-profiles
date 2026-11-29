@@ -588,16 +588,24 @@ async def test_russian_form_labels_and_independent_interface_option(ha):
     form = await hass.config_entries.subentries.async_init(
         (entry.entry_id, GROUP), context={"source": "user"}
     )
+    prefix = "component.light_profile.config_subentries.light_group.step.user"
     schema = form["data_schema"].schema
     assert "color" in schema
     assert list(schema)[-2:] == ["include_ui", "configure_effects"]
     mode = schema["color_mode"].serialize()["selector"]["select"]
     assert mode["mode"] == "list"
     assert mode["options"] == ["temperature", "color"]
+    brightness = schema["brightness"].serialize()["selector"]["number"]
+    assert brightness["mode"] == "box"
+    assert (
+        labels[
+            f"component.{DOMAIN}.config_subentries.{GROUP}.step.light.data.brightness"
+        ]
+        == labels[f"{prefix}.data.brightness"]
+    )
     assert isinstance(
         next(field for field in schema if field == "brightness"), vol.Optional
     )
-    prefix = "component.light_profile.config_subentries.light_group.step.user"
     assert labels[f"{prefix}.data.sources"] == "Фильтр по источнику включения"
     assert "интерфейса" in labels[f"{prefix}.data.include_ui"]
     assert labels[f"{prefix}.title"] == "Настройка группы освещения"
@@ -1783,3 +1791,25 @@ async def test_group_color_mode_keeps_both_values_and_can_turn_lights_off(ha):
         "color_temp_kelvin": 2200,
         "transition": 0.25,
     }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("native_mode", [ColorMode.RGB, ColorMode.COLOR_TEMP])
+async def test_individual_color_modes_allow_native_and_converted_colors(
+    ha, native_mode
+):
+    hass, _ = ha
+    entry = await install(hass)
+    hass.states.async_set(MIRROR, STATE_OFF, {"supported_color_modes": [native_mode]})
+    group = await add_group(
+        hass, entry, {"name": "Room", "lights": [MIRROR], "configure_effects": True}
+    )
+    form = await configure_group(
+        hass, group["flow_id"], {"next_step_id": "choose_mirror"}
+    )
+    fields = form["data_schema"].schema
+    modes = fields["color_mode"].serialize()["selector"]["select"]
+    assert modes["options"] == ["group", "temperature", "color"]
+    assert modes["mode"] == "list"
+    assert fields["brightness"].serialize()["selector"]["number"]["mode"] == "box"
+    assert "temperature" in fields and "color" in fields
