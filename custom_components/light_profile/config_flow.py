@@ -2,12 +2,16 @@
 
 import asyncio
 import re
+from collections import Counter
+from functools import partial
 from secrets import choice
 from string import ascii_lowercase, digits
 from typing import Any
 
 import probatio as vol
 from homeassistant.components.http import KEY_HASS_USER
+from homeassistant.components.light.const import ColorMode, LightEntityFeature
+from homeassistant.components.light.helper import brightness_supported, color_supported
 from homeassistant.config_entries import (
     SOURCE_RECONFIGURE,
     ConfigEntry,
@@ -36,13 +40,14 @@ from .const import (
     CONFIGURE_EFFECTS,
     DEVICE_PREFIX,
     DOMAIN,
-    EFFECTS,
+    EFFECT,
     ENTITY_PREFIX,
     GROUP,
     GROUP_AREA,
     GROUP_ENABLED,
     IDENTIFIER,
     INCLUDE_UI,
+    INDIVIDUAL,
     LIGHTS,
     PRIORITY,
     SOURCES,
@@ -52,7 +57,7 @@ from .const import (
     group_switch_id,
     switch_object_id,
 )
-from .daylight import available_effects
+from .daylight import available_effects, individual_settings
 
 PRESET_FIELDS = {
     vol.Optional(BRIGHTNESS, default=10): selector.NumberSelector(
@@ -61,7 +66,6 @@ PRESET_FIELDS = {
     vol.Optional(TEMPERATURE): selector.NumberSelector(
         {"min": 0, "max": 10000, "mode": "box"}
     ),
-    vol.Optional(COLOR): selector.ColorRGBSelector(),
     vol.Optional(TRANSITION_MS): selector.NumberSelector(
         {"min": 0, "max": 60_000, "step": 1, "mode": "box"}
     ),
@@ -284,61 +288,87 @@ class LightGroupFlow(ConfigSubentryFlow):
             "reconfigure", user_input, self._get_reconfigure_subentry()
         )
 
-    async def async_step_effects(
-        self, user_input: dict[str, Any] | None = None
-    ) -> SubentryFlowResult:
+    async def async_step_individual(self, user_input=None) -> SubentryFlowResult:
+        options = {
+            f"choose_{entity_id.split('.', 1)[1]}": (
+                f"✓ {name}" if entity_id in self._individual else name
+            )
+            for entity_id, name in self._light_names.items()
+        }
+        labels = await async_get_translations(
+            self.hass, self._language, "selector", {DOMAIN}
+        )
+        options["save_group"] = labels.get(
+            f"component.{DOMAIN}.selector.individual.options.done", "Done"
+        )
+        return self.async_show_menu(step_id="individual", menu_options=options)
+
+    async def _open_light(self, entity_id: str, user_input=None) -> SubentryFlowResult:
+        self._editing_light = entity_id
+        return await self.async_step_light()
+
+    async def async_step_save_group(self, user_input=None) -> SubentryFlowResult:
         subentry = (
             self._get_reconfigure_subentry()
             if self.source == SOURCE_RECONFIGURE
             else None
         )
-        if user_input is None:
-            return await self._effects_form(self._effect_choices, subentry)
-
-        effects = {
-            entity_id: user_input[field]
-            for field, entity_id in self._effect_fields.items()
-            if user_input.get(field)
-        }
         return await self._group_form(
-            self.source, self._draft, subentry, effects=effects
+            self.source, self._draft, subentry, individual=self._individual
         )
 
-    async def _effects_form(
-        self,
-        available: dict[str, tuple[str, ...]],
-        subentry: ConfigSubentry | None,
+    async def async_step_light(
+        self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
-        options = await _effect_options(self.hass, available)
-        saved = subentry.data.get(EFFECTS, {}) if subentry else {}
+        entity_id = self._editing_light
+        saved = self._individual.get(entity_id, {})
+        state = self.hass.states.get(entity_id)
+        attrs = state.attributes if state else {}
+        modes = attrs.get("supported_color_modes") or ()
+        features = attrs.get("supported_features")
         fields = {}
-        defaults = {}
-        self._effect_fields = {}
-        used_names = {
-            "__proto__",
-            "constructor",
-            "prototype",
-            "toString",
-            "valueOf",
-            "toLocaleString",
-            "hasOwnProperty",
-            "isPrototypeOf",
-            "propertyIsEnumerable",
-            "__defineGetter__",
-            "__defineSetter__",
-            "__lookupGetter__",
-            "__lookupSetter__",
+        if not modes or brightness_supported(modes) or BRIGHTNESS in saved:
+            fields[vol.Optional(BRIGHTNESS)] = selector.NumberSelector(
+                {"min": 0, "max": 100, "mode": "box"}
+            )
+        color_modes = ["group"]
+        if not modes or ColorMode.COLOR_TEMP in modes or TEMPERATURE in saved:
+            color_modes.append(TEMPERATURE)
+        if not modes or color_supported(modes) or COLOR in saved:
+            color_modes.append(COLOR)
+        defaults = {
+            **saved,
+            "color_mode": next(
+                (key for key in (TEMPERATURE, COLOR) if key in saved), "group"
+            ),
         }
-        for entity_id, (name, labels) in options.items():
-            # Home Assistant displays the field name when no static translation exists.
-            field_name = name
-            number = 2
-            while field_name in used_names:
-                field_name = f"{name} ({number})"
-                number += 1
-            used_names.add(field_name)
-            self._effect_fields[field_name] = entity_id
-            fields[vol.Optional(field_name)] = selector.SelectSelector(
+        if len(color_modes) > 1:
+            fields[vol.Optional("color_mode", default="group")] = (
+                selector.SelectSelector(
+                    {"options": color_modes, "translation_key": "individual_color"}
+                )
+            )
+        if TEMPERATURE in color_modes:
+            fields[vol.Optional(TEMPERATURE)] = selector.NumberSelector(
+                {"min": 1000, "max": 10000, "mode": "box"}
+            )
+        if COLOR in color_modes:
+            fields[vol.Optional(COLOR)] = selector.ColorRGBSelector()
+        if (
+            features is None
+            or features & LightEntityFeature.TRANSITION
+            or TRANSITION_MS in saved
+        ):
+            fields[vol.Optional(TRANSITION_MS)] = PRESET_FIELDS[TRANSITION_MS]
+        available = _selected_effects(
+            self.hass,
+            [entity_id],
+            {entity_id: saved[EFFECT]} if EFFECT in saved else {},
+        )
+        if available:
+            effect_options = await _effect_options(self.hass, available, self._language)
+            labels = effect_options[entity_id]
+            fields[vol.Optional(EFFECT)] = selector.SelectSelector(
                 {
                     "options": [{"value": "", "label": "—"}]
                     + [
@@ -348,15 +378,34 @@ class LightGroupFlow(ConfigSubentryFlow):
                     "mode": selector.SelectSelectorMode.DROPDOWN,
                 }
             )
-            if saved.get(entity_id) in labels:
-                defaults[field_name] = saved[entity_id]
+            if saved.get(EFFECT) not in labels:
+                defaults.pop(EFFECT, None)
+
+        errors = {}
+        if user_input is not None:
+            mode = user_input.get("color_mode", "group")
+            if mode != "group" and mode not in user_input:
+                errors[mode] = "select_color_value"
+            if not errors:
+                settings = {
+                    key: user_input[key]
+                    for key in (BRIGHTNESS, TRANSITION_MS, EFFECT, mode)
+                    if key in user_input and (key != EFFECT or user_input[key])
+                }
+                if settings:
+                    self._individual[entity_id] = settings
+                else:
+                    self._individual.pop(entity_id, None)
+                return await self.async_step_individual()
+            defaults = user_input
 
         return self.async_show_form(
-            step_id="effects",
+            step_id="light",
             data_schema=self.add_suggested_values_to_schema(
                 vol.Schema(fields), defaults
             ),
-            last_step=True,
+            errors=errors,
+            description_placeholders={"light": self._light_names[entity_id]},
         )
 
     async def _group_form(
@@ -365,15 +414,11 @@ class LightGroupFlow(ConfigSubentryFlow):
         user_input: dict[str, Any] | None,
         subentry: ConfigSubentry | None = None,
         *,
-        effects: dict[str, str] | None = None,
+        individual: dict[str, dict[str, Any]] | None = None,
     ) -> SubentryFlowResult:
         errors: dict[str, str] = {}
-        defaults = (
-            dict(subentry.data, name=subentry.title)
-            if subentry
-            else {COLOR: [255, 220, 180]}
-        )
-        saved = subentry.data.get(EFFECTS, {}) if subentry else {}
+        defaults = dict(subentry.data, name=subentry.title) if subentry else {}
+        saved = individual_settings(subentry.data) if subentry else {}
         if subentry:
             defaults.setdefault(CONFIGURE_EFFECTS, bool(saved))
             defaults.setdefault(GROUP_ENABLED, True)
@@ -411,24 +456,42 @@ class LightGroupFlow(ConfigSubentryFlow):
                     errors[LIGHTS] = "light_already_grouped"
 
             if not errors:
-                if effects is None:
-                    if data[CONFIGURE_EFFECTS]:
-                        available = _selected_effects(self.hass, data[LIGHTS], saved)
-                        if available:
-                            self._draft = {
-                                **data,
-                                CONF_NAME: title,
-                                LIGHTS: {"entity_id": data[LIGHTS]},
-                                SOURCES: _source_target(data[SOURCES]),
-                            }
-                            self._effect_choices = available
-                            return await self._effects_form(available, subentry)
-                    effects = {
-                        entity_id: effect
-                        for entity_id, effect in saved.items()
+                if individual is None:
+                    individual = {
+                        entity_id: settings
+                        for entity_id, settings in saved.items()
                         if entity_id in lights
                     }
-                data[EFFECTS] = effects
+                    if data[CONFIGURE_EFFECTS]:
+                        self._draft = {
+                            **data,
+                            CONF_NAME: title,
+                            LIGHTS: {"entity_id": data[LIGHTS]},
+                            SOURCES: _source_target(data[SOURCES]),
+                        }
+                        self._individual = individual
+                        self._language = await _effect_language(self.hass)
+                        self._light_names = {
+                            entity_id: _light_name(self.hass, entity_id)
+                            for entity_id in data[LIGHTS]
+                        }
+                        counts = Counter(self._light_names.values())
+                        self._light_names = {
+                            entity_id: f"{name} ({entity_id})"
+                            if counts[name] > 1
+                            else name
+                            for entity_id, name in self._light_names.items()
+                        }
+                        # Native menu options resolve to step methods on this flow.
+                        for entity_id in self._light_names:
+                            object_id = entity_id.split(".", 1)[1]
+                            setattr(
+                                self,
+                                f"async_step_choose_{object_id}",
+                                partial(self._open_light, entity_id),
+                            )
+                        return await self.async_step_individual()
+                data[INDIVIDUAL] = individual
                 if subentry is None:
                     used = {
                         item.data[SWITCH_CODE]
@@ -515,15 +578,23 @@ async def _effect_language(hass: HomeAssistant) -> str:
     return hass.config.language
 
 
+def _light_name(hass: HomeAssistant, entity_id: str) -> str:
+    if state := hass.states.get(entity_id):
+        return state.name
+    if entry := er.async_get(hass).async_get(entity_id):
+        if name := entry.name or entry.original_name:
+            return name
+    return entity_id.split(".", 1)[1].replace("_", " ")
+
+
 async def _effect_options(
-    hass: HomeAssistant, available: dict[str, tuple[str, ...]]
-) -> dict[str, tuple[str, dict[str, str]]]:
+    hass: HomeAssistant, available: dict[str, tuple[str, ...]], language: str
+) -> dict[str, dict[str, str]]:
     registry = er.async_get(hass)
     entries = {entity_id: registry.async_get(entity_id) for entity_id in available}
     platforms = {
         entry.platform for entry in entries.values() if entry and entry.translation_key
     }
-    language = await _effect_language(hass)
     entity_labels, light_labels = await asyncio.gather(
         async_get_translations(hass, language, "entity", platforms),
         async_get_translations(hass, language, "entity_component", {"light"}),
@@ -531,11 +602,7 @@ async def _effect_options(
 
     options = {}
     for entity_id, effects in available.items():
-        state = hass.states.get(entity_id)
         entry = entries[entity_id]
-        name = state.name if state else (entity_id.split(".", 1)[1].replace("_", " "))
-        if not state and entry:
-            name = entry.name or entry.original_name or name
         labels = {}
         for effect in effects:
             suffix = f"state_attributes.effect.state.{effect}"
@@ -548,5 +615,5 @@ async def _effect_options(
                 f"component.light.entity_component._.{suffix}", effect
             )
             labels[effect] = label
-        options[entity_id] = (name, labels)
+        options[entity_id] = labels
     return options

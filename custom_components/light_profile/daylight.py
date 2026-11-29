@@ -9,6 +9,8 @@ from homeassistant.components.light.const import LightServiceArgument as Arg
 from homeassistant.const import STATE_OFF, STATE_ON
 from homeassistant.core import State
 
+from .const import EFFECT, EFFECTS, INDIVIDUAL
+
 COLOR_BY_MODE = {
     ColorMode.COLOR_TEMP: Arg.COLOR_TEMP_KELVIN,
     ColorMode.HS: Arg.HS_COLOR,
@@ -70,6 +72,16 @@ def normalize_settings(settings: Mapping[str, Any]) -> dict[str, Any]:
         elif key == Arg.EFFECT and isinstance(value, str) and value.strip():
             normalized[key] = value
     return normalized
+
+
+def individual_settings(data: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+    """Read individual presets, including effects saved with the earlier editor."""
+    if INDIVIDUAL in data:
+        return dict(data[INDIVIDUAL])
+    return {
+        entity_id: {EFFECT: effect}
+        for entity_id, effect in data.get(EFFECTS, {}).items()
+    }
 
 
 def available_effects(state: State | None) -> tuple[str, ...] | None:

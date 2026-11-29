@@ -42,7 +42,7 @@ from .const import (
     COLOR,
     CONFIGURE_EFFECTS,
     DOMAIN,
-    EFFECTS,
+    EFFECT,
     GROUP,
     GROUP_ENABLED,
     INCLUDE_UI,
@@ -56,6 +56,7 @@ from .daylight import (
     COLOR_PARAMS,
     available_effects,
     effect_off,
+    individual_settings,
     normalize_settings,
     reported_settings,
     restore_missing,
@@ -67,6 +68,22 @@ _BROWSER = frozenset({BROWSER_SOURCE})
 _APPEARANCE = COLOR_PARAMS | {Arg.EFFECT}
 
 
+def _preset(data: Mapping[str, Any]) -> dict[str, Any]:
+    level = data[BRIGHTNESS]
+    settings = {
+        Arg.BRIGHTNESS: max(1, round(255 * level / 100)) if level else 0,
+        Arg.TRANSITION: data.get(TRANSITION_MS, 0) / 1000,
+    }
+    if level:
+        if temperature := data.get(TEMPERATURE):
+            settings[Arg.COLOR_TEMP_KELVIN] = int(temperature)
+        elif COLOR in data:
+            settings[Arg.RGB_COLOR] = tuple(data[COLOR])
+        if effect := data.get(EFFECT):
+            settings[Arg.EFFECT] = effect
+    return settings
+
+
 @dataclass(frozen=True, slots=True)
 class Group:
     """Light preset and the sources allowed to activate it."""
@@ -75,45 +92,43 @@ class Group:
     preset: dict[str, Any]
     sources: frozenset[str]
     include_ui: bool
-    effects: Mapping[str, str]
+    individual: Mapping[str, dict[str, Any]]
     enabled: bool
     group_id: str
 
     @classmethod
     def from_config(cls, group_id: str, data: Mapping[str, Any]) -> "Group":
-        level = data[BRIGHTNESS]
-        preset = {
-            Arg.BRIGHTNESS: max(1, round(255 * level / 100)) if level else 0,
-            Arg.TRANSITION: data.get(TRANSITION_MS, 0) / 1000,
-        }
-        if level:
-            if temperature := data.get(TEMPERATURE):
-                preset[Arg.COLOR_TEMP_KELVIN] = int(temperature)
-            elif COLOR in data:
-                preset[Arg.RGB_COLOR] = tuple(data[COLOR])
-        effects = data.get(EFFECTS, {})
+        individual = individual_settings(data)
+        presets = {}
+        if data.get(CONFIGURE_EFFECTS, bool(individual)):
+            for entity_id, settings in individual.items():
+                merged = {**data, **settings}
+                if COLOR in settings:
+                    merged[TEMPERATURE] = 0
+                presets[entity_id] = _preset(merged)
         return cls(
             frozenset(data[LIGHTS]),
-            preset,
+            _preset(data),
             frozenset(data.get(SOURCES, ())),
             data[INCLUDE_UI],
-            effects if data.get(CONFIGURE_EFFECTS, bool(effects)) else {},
+            presets,
             data.get(GROUP_ENABLED, True),
             group_id,
         )
 
     def preset_for(self, state: State | None, entity_id: str) -> dict[str, Any]:
         """Use an advertised device effect for a preset that turns the light on."""
-        if self.preset[Arg.BRIGHTNESS] == 0:
-            return self.preset
-        effect = self.effects.get(entity_id)
-        if effect is None or effect not in (available_effects(state) or ()):
-            return self.preset
+        preset = self.individual.get(entity_id, self.preset)
+        if (effect := preset.get(Arg.EFFECT)) is None:
+            return preset
+        effects = available_effects(state) or ()
+        if effect not in effects:
+            return {key: value for key, value in preset.items() if key != Arg.EFFECT}
+        if effect.casefold() in {"off", "none"}:
+            return preset
 
         # A static color sent together with an effect can cancel the effect.
-        return {
-            key: value for key, value in self.preset.items() if key not in COLOR_PARAMS
-        } | {Arg.EFFECT: effect}
+        return {key: value for key, value in preset.items() if key not in COLOR_PARAMS}
 
 
 @dataclass(frozen=True, slots=True)
@@ -356,14 +371,22 @@ class LightProfiles:
                 old_group = previous.get(entity_id)
                 if group == old_group:
                     continue
-                targets[entity_id] = self._with_handoff(
-                    entity_id,
-                    group.preset_for(self.hass.states.get(entity_id), entity_id),
+                state = self.hass.states.get(entity_id)
+                preset = group.preset_for(state, entity_id)
+                old_preset = (
+                    old_group.preset_for(state, entity_id) if old_group else None
                 )
                 if (
-                    old_group is not None
-                    and old_group.preset[Arg.BRIGHTNESS] == 0
-                    and group.preset[Arg.BRIGHTNESS] != 0
+                    old_group
+                    and group.group_id == old_group.group_id
+                    and preset == old_preset
+                ):
+                    continue
+                targets[entity_id] = self._with_handoff(entity_id, preset)
+                if (
+                    old_preset is not None
+                    and old_preset[Arg.BRIGHTNESS] == 0
+                    and preset[Arg.BRIGHTNESS] != 0
                     and self._desired_power.get(entity_id)
                     and entity_id in self._applied
                 ):
