@@ -35,25 +35,31 @@
             "enabled": "Group enabled",
             "lights": "Lights",
             "brightness": "Brightness (%)",
-            "color_mode": "Color setting",
-            "temperature": "Color temperature (K)",
-            "color": "RGB color",
             "sources": "Turn-on source filter",
             "include_ui": "Apply settings when turned on from the interface",
-            "transition_ms": "Transition duration (ms)",
             "configure_effects": "Individual light settings"
           },
           "data_description": {
             "name": "Enter a group name",
             "area": "Choose an area to control this group separately",
             "brightness": "Brightness of 0% turns the light off",
-            "temperature": "Used in color temperature mode. You can leave this empty or enter 0",
             "sources": "Choose devices or entities, including automations and scripts. Areas, floors, and labels add their sources when saved. Leave empty to apply settings regardless of the source",
             "include_ui": "Enable to apply the profile preset to commands from the Home Assistant dashboard",
-            "transition_ms": "Leave blank or enter 0 for an instant transition",
-            "configure_effects": "Enable to set individual light parameters. When disabled, saved individual settings are inactive",
-            "color": "Used in RGB mode",
-            "color_mode": "Choose color temperature or RGB"
+            "configure_effects": "Enable to set individual light parameters. When disabled, saved individual settings are inactive"
+          },
+          "sections": {
+            "lighting": {
+              "name": "Lighting mode",
+              "description": "If both color options are checked, RGB takes precedence",
+              "data": {
+                "set_temperature": " ",
+                "temperature": "Color temperature (K)",
+                "set_color": " ",
+                "color": "RGB color",
+                "set_transition_ms": " ",
+                "transition_ms": "Transition duration (ms)"
+              }
+            }
           }
         },
         "reconfigure": {
@@ -64,25 +70,31 @@
             "enabled": "Group enabled",
             "lights": "Lights",
             "brightness": "Brightness (%)",
-            "color_mode": "Color setting",
-            "temperature": "Color temperature (K)",
-            "color": "RGB color",
             "sources": "Turn-on source filter",
             "include_ui": "Apply settings when turned on from the interface",
-            "transition_ms": "Transition duration (ms)",
             "configure_effects": "Individual light settings"
           },
           "data_description": {
             "name": "Entity ID: {identifier}",
             "area": "Choose an area to control this group separately",
             "brightness": "Brightness of 0% turns the light off",
-            "temperature": "Used in color temperature mode. You can leave this empty or enter 0",
             "sources": "Choose devices or entities, including automations and scripts. Areas, floors, and labels add their sources when saved. Leave empty to apply settings regardless of the source",
             "include_ui": "Enable to apply the profile preset to commands from the Home Assistant dashboard",
-            "transition_ms": "Leave blank or enter 0 for an instant transition",
-            "configure_effects": "Enable to set individual light parameters. When disabled, saved individual settings are inactive",
-            "color": "Used in RGB mode",
-            "color_mode": "Choose color temperature or RGB"
+            "configure_effects": "Enable to set individual light parameters. When disabled, saved individual settings are inactive"
+          },
+          "sections": {
+            "lighting": {
+              "name": "Lighting mode",
+              "description": "If both color options are checked, RGB takes precedence",
+              "data": {
+                "set_temperature": " ",
+                "temperature": "Color temperature (K)",
+                "set_color": " ",
+                "color": "RGB color",
+                "set_transition_ms": " ",
+                "transition_ms": "Transition duration (ms)"
+              }
+            }
           }
         },
         "individual": {
@@ -94,18 +106,28 @@
         },
         "light": {
           "title": "Settings for {light}",
-          "description": "Blank brightness and transition fields use group settings. Effects apply to this light only",
+          "description": "A blank brightness field and unchecked options use the group settings. The effect is set for this light",
           "data": {
             "brightness": "Brightness (%)",
-            "color_mode": "Color setting",
-            "temperature": "Color temperature (K)",
-            "color": "RGB color",
-            "transition_ms": "Transition duration (ms)",
             "effect": "Effect"
           },
           "data_description": {
             "brightness": "Brightness of 0% turns the light off",
             "effect": "Static color and temperature are skipped while an effect is active"
+          },
+          "sections": {
+            "lighting": {
+              "name": "Lighting mode",
+              "description": "If both color options are checked, RGB takes precedence",
+              "data": {
+                "set_temperature": " ",
+                "temperature": "Color temperature (K)",
+                "set_color": " ",
+                "color": "RGB color",
+                "set_transition_ms": " ",
+                "transition_ms": "Transition duration (ms)"
+              }
+            }
           }
         }
       },
@@ -114,9 +136,8 @@
         "select_lights": "Select at least one light.",
         "duplicate_name": "A group with this name already exists.",
         "light_already_grouped": "One or more selected lights already belong to another Light Profiles group.",
-        "invalid_temperature": "Enter 0 or a value from 1000 to 10000 kelvin.",
         "select_sources": "Select at least one source or clear the source filter.",
-        "select_color_value": "Set a color or temperature for the selected mode."
+        "select_lighting_value": "Enter a value for each checked lighting option"
       },
       "initiate_flow": {
         "user": "Add a light group",
@@ -150,17 +171,11 @@
         "done": "Done"
       }
     },
-    "individual_color": {
+    "lighting": {
       "options": {
-        "group": "Use group color",
-        "temperature": "Color temperature",
-        "color": "RGB color"
-      }
-    },
-    "group_color": {
-      "options": {
-        "temperature": "Color temperature",
-        "color": "RGB"
+        "set_temperature": "Set color temperature",
+        "set_color": "Set RGB color",
+        "set_transition_ms": "Set transition time"
       }
     }
   }

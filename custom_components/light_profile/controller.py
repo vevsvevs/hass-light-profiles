@@ -53,7 +53,7 @@ from .const import (
     SOURCES,
     TEMPERATURE,
     TRANSITION_MS,
-    group_color_mode,
+    lighting_values,
 )
 from .daylight import (
     COLOR_PARAMS,
@@ -72,16 +72,14 @@ _APPEARANCE = COLOR_PARAMS | {Arg.EFFECT}
 
 
 def _preset(data: Mapping[str, Any]) -> dict[str, Any]:
-    mode = group_color_mode(data)
-    level = 0 if data.get(COLOR_MODE) == MODE_OFF else data[BRIGHTNESS]
-    settings = {
-        Arg.BRIGHTNESS: max(1, round(255 * level / 100)) if level else 0,
-        Arg.TRANSITION: data.get(TRANSITION_MS, 0) / 1000,
-    }
+    level = data[BRIGHTNESS]
+    settings = {Arg.BRIGHTNESS: max(1, round(255 * level / 100)) if level else 0}
+    if TRANSITION_MS in data:
+        settings[Arg.TRANSITION] = data[TRANSITION_MS] / 1000
     if level:
-        if mode == TEMPERATURE and (temperature := data.get(TEMPERATURE)):
+        if temperature := data.get(TEMPERATURE):
             settings[Arg.COLOR_TEMP_KELVIN] = int(temperature)
-        elif mode == COLOR and COLOR in data:
+        elif COLOR in data:
             settings[Arg.RGB_COLOR] = tuple(data[COLOR])
         if effect := data.get(EFFECT):
             settings[Arg.EFFECT] = effect
@@ -103,20 +101,26 @@ class Group:
     @classmethod
     def from_config(cls, group_id: str, data: Mapping[str, Any]) -> "Group":
         individual = individual_settings(data)
+        brightness = data[BRIGHTNESS] if data.get(COLOR_MODE) != MODE_OFF else 0
+        group = {BRIGHTNESS: brightness, **lighting_values(data, group=True)}
         presets = {}
         if data.get(COLOR_MODE) != MODE_OFF and data.get(
             CONFIGURE_EFFECTS, bool(individual)
         ):
             for entity_id, settings in individual.items():
-                merged = {**data, **settings}
-                if TEMPERATURE in settings:
-                    merged[COLOR_MODE] = TEMPERATURE
-                elif COLOR in settings:
-                    merged[COLOR_MODE] = COLOR
+                overrides = lighting_values(settings)
+                merged = {**group, **overrides}
+                if TEMPERATURE in overrides:
+                    merged.pop(COLOR, None)
+                elif COLOR in overrides:
+                    merged.pop(TEMPERATURE, None)
+                for key in (BRIGHTNESS, EFFECT):
+                    if key in settings:
+                        merged[key] = settings[key]
                 presets[entity_id] = _preset(merged)
         return cls(
             frozenset(data[LIGHTS]),
-            _preset(data),
+            _preset(group),
             frozenset(data.get(SOURCES, ())),
             data[INCLUDE_UI],
             presets,
@@ -684,6 +688,8 @@ def _with_preset(
 ) -> ServiceCall:
     if preset[Arg.BRIGHTNESS] == 0:
         # Core treats zero brightness as a turn-off request for this light.
+        if Arg.TRANSITION in params:
+            preset = {Arg.TRANSITION: params[Arg.TRANSITION], **preset}
         return _with_params(call, preset)
     new_params = dict(params)
     for key in (Arg.BRIGHTNESS_PCT, Arg.BRIGHTNESS_STEP, Arg.BRIGHTNESS_STEP_PCT):

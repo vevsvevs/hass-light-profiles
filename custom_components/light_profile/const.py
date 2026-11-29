@@ -11,6 +11,7 @@ DATA_ASSIST = "light_profile.assist"
 PROFILE_STATE_UPDATED = "light_profile_state_updated"
 
 LIGHTS = "lights"
+LIGHTING = "lighting"
 SOURCES = "sources"
 INCLUDE_UI = "include_ui"
 DEVICE_PREFIX = "device:"
@@ -21,6 +22,7 @@ COLOR = "color"
 COLOR_MODE = "color_mode"
 MODE_OFF = "off"
 TRANSITION_MS = "transition_ms"
+LIGHTING_FIELDS = (TEMPERATURE, COLOR, TRANSITION_MS)
 EFFECT = "effect"
 EFFECTS = "effects"
 INDIVIDUAL = "individual"
@@ -49,3 +51,38 @@ def group_color_mode(settings: Mapping[str, Any]) -> str:
     if mode in (TEMPERATURE, COLOR):
         return mode
     return COLOR if COLOR in settings and not settings.get(TEMPERATURE) else TEMPERATURE
+
+
+def lighting_flags(
+    settings: Mapping[str, Any], *, group: bool = False
+) -> dict[str, Any]:
+    """Return the saved controls or express an existing preset as checked fields."""
+    if LIGHTING in settings:
+        return dict(settings[LIGHTING])
+
+    mode = group_color_mode(settings) if group else None
+    result = {}
+    for key in LIGHTING_FIELDS:
+        if key in settings and (key != TEMPERATURE or settings[key]):
+            result[key] = settings[key]
+            if mode is None or key == TRANSITION_MS or key == mode:
+                result[f"set_{key}"] = ["enabled"]
+    if group and TRANSITION_MS not in result:
+        result[TRANSITION_MS] = 0
+        result[f"set_{TRANSITION_MS}"] = ["enabled"]
+    return result
+
+
+def lighting_values(
+    settings: Mapping[str, Any], *, group: bool = False
+) -> dict[str, Any]:
+    """Keep the enabled lighting settings, with RGB winning within a preset."""
+    flags = lighting_flags(settings, group=group)
+    values = {
+        key: flags[key]
+        for key in LIGHTING_FIELDS
+        if flags.get(f"set_{key}") and key in flags
+    }
+    if COLOR in values:
+        values.pop(TEMPERATURE, None)
+    return values

@@ -228,6 +228,17 @@ async def configure_group(hass, flow_id, data):
                 for key, prefix in (("device_id", "device:"), ("entity_id", "entity:"))
             },
         }
+    # Interpret the flat values used by older fixtures as checked options.
+    if "lighting" not in data and "name" in data:
+        data = dict(data)
+        lighting = {}
+        mode = data.pop("color_mode", None)
+        for key in ("temperature", "color", "transition_ms"):
+            if key in data:
+                lighting[key] = data.pop(key)
+                if key == "transition_ms" or mode in (None, key):
+                    lighting[f"set_{key}"] = ["enabled"]
+        data["lighting"] = lighting
     return await hass.config_entries.subentries.async_configure(flow_id, data)
 
 
@@ -590,11 +601,21 @@ async def test_russian_form_labels_and_independent_interface_option(ha):
     )
     prefix = "component.light_profile.config_subentries.light_group.step.user"
     schema = form["data_schema"].schema
-    assert "color" in schema
+    fields = schema["lighting"].schema.schema
+    assert list(fields) == [
+        "set_temperature",
+        "temperature",
+        "set_color",
+        "color",
+        "set_transition_ms",
+        "transition_ms",
+    ]
     assert list(schema)[-2:] == ["include_ui", "configure_effects"]
-    mode = schema["color_mode"].serialize()["selector"]["select"]
-    assert mode["mode"] == "list"
-    assert mode["options"] == ["temperature", "color"]
+    for key in ("temperature", "color", "transition_ms"):
+        checkbox = fields[f"set_{key}"].serialize()["selector"]["select"]
+        assert checkbox["mode"] == "list"
+        assert checkbox["multiple"] is True
+        assert checkbox["options"][0]["value"] == "enabled"
     brightness = schema["brightness"].serialize()["selector"]["number"]
     assert brightness["mode"] == "box"
     assert (
@@ -610,8 +631,14 @@ async def test_russian_form_labels_and_independent_interface_option(ha):
     assert "интерфейса" in labels[f"{prefix}.data.include_ui"]
     assert labels[f"{prefix}.title"] == "Настройка группы освещения"
     assert f"{prefix}.description" not in labels
-    assert labels[f"{prefix}.data.temperature"] == "Цветовая температура (K)"
-    assert labels[f"{prefix}.data.transition_ms"] == "Длительность перехода (мсек)"
+    assert (
+        labels[f"{prefix}.sections.lighting.data.temperature"]
+        == "Цветовая температура (K)"
+    )
+    assert (
+        labels[f"{prefix}.sections.lighting.data.transition_ms"]
+        == "Длительность перехода (мсек)"
+    )
     brightness_hint = labels[f"{prefix}.data_description.brightness"]
     assert brightness_hint == "Яркость 0% выключает светильник"
     for step in ("reconfigure", "light"):
@@ -656,7 +683,7 @@ async def test_russian_form_labels_and_independent_interface_option(ha):
     await action(hass, "turn_off", {"entity_id": HALL})
     await action(hass, "turn_on", {"entity_id": HALL}, {"transition": 2})
     assert lights[HALL].calls[-1]["brightness"] == 26
-    assert lights[HALL].calls[-1]["transition"] == 0
+    assert lights[HALL].calls[-1]["transition"] == 2
 
 
 @pytest.mark.asyncio
@@ -789,7 +816,12 @@ async def test_per_light_effects_and_daylight_restoration(ha):
     )
     assert marker.description["suggested_value"] is False
     step = await configure_group(
-        hass, step["flow_id"], config | {"configure_effects": True, "temperature": 0}
+        hass,
+        step["flow_id"],
+        {
+            **{key: value for key, value in config.items() if key != "temperature"},
+            "configure_effects": True,
+        },
     )
     assert step["step_id"] == "individual"
     form = await configure_group(
@@ -997,7 +1029,7 @@ async def test_profile_handoff_replaces_previous_effect(ha):
     await action(
         hass, "turn_on", {"entity_id": profile_switch(hass, low)}, domain="switch"
     )
-    assert light.calls[-1] == {"brightness": 102, "effect": "Rainbow", "transition": 0}
+    assert light.calls[-1] == {"brightness": 102, "effect": "Rainbow"}
     await action(hass, "turn_off", {"entity_id": MIRROR})
     await action(
         hass, "turn_on", {"entity_id": profile_switch(hass, high)}, domain="switch"
@@ -1008,12 +1040,11 @@ async def test_profile_handoff_replaces_previous_effect(ha):
         "brightness": 26,
         "effect": "off",
         "rgb_color": (20, 30, 40),
-        "transition": 0,
     }
     await action(
         hass, "turn_off", {"entity_id": profile_switch(hass, high)}, domain="switch"
     )
-    assert light.calls[-1] == {"brightness": 102, "effect": "Rainbow", "transition": 0}
+    assert light.calls[-1] == {"brightness": 102, "effect": "Rainbow"}
 
 
 @pytest.mark.asyncio
@@ -1663,7 +1694,7 @@ async def test_individual_preset_applies_only_to_selected_light_and_restores(ha)
         "name": "Room",
         "lights": [MIRROR, SHOWER],
         "brightness": 20,
-        "temperature": 2200,
+        "color": [10, 20, 30],
         "transition_ms": 100,
         "configure_effects": True,
     }
@@ -1674,9 +1705,11 @@ async def test_individual_preset_applies_only_to_selected_light_and_restores(ha)
     assert "effect" not in form["data_schema"].schema
     settings = {
         "brightness": 0,
-        "color_mode": "color",
-        "color": [12, 24, 36],
-        "transition_ms": 250,
+        "lighting": {
+            "set_temperature": ["enabled"],
+            "temperature": 2200,
+            "transition_ms": 250,
+        },
     }
     menu = await configure_group(hass, form["flow_id"], settings)
     await configure_group(hass, menu["flow_id"], {"next_step_id": "save_group"})
@@ -1693,9 +1726,10 @@ async def test_individual_preset_applies_only_to_selected_light_and_restores(ha)
     target = {"entity_id": profile_switch(hass, entry)}
     await action(hass, "turn_on", target, domain="switch")
     assert hass.states.is_state(MIRROR, STATE_OFF)
+    assert lights[MIRROR].off_calls[-1] == {"transition": 0.1}
     assert lights[SHOWER].calls[-1] == {
         "brightness": 51,
-        "color_temp_kelvin": 2200,
+        "rgb_color": (10, 20, 30),
         "transition": 0.1,
     }
     shower_calls = len(lights[SHOWER].calls)
@@ -1714,8 +1748,8 @@ async def test_individual_preset_applies_only_to_selected_light_and_restores(ha)
     assert hass.states.is_state(MIRROR, STATE_ON)
     assert lights[MIRROR].calls[-1] == {
         "brightness": 76,
-        "rgb_color": (12, 24, 36),
-        "transition": 0.25,
+        "color_temp_kelvin": 2200,
+        "transition": 0.1,
     }
     assert len(lights[SHOWER].calls) == shower_calls
 
@@ -1728,17 +1762,21 @@ async def test_individual_preset_applies_only_to_selected_light_and_restores(ha)
 
 
 @pytest.mark.asyncio
-async def test_group_color_mode_keeps_both_values_and_can_turn_lights_off(ha):
+async def test_group_lighting_checkboxes_keep_both_values_and_prioritize_rgb(ha):
     hass, lights = ha
     entry = await install(hass)
     data = {
         "name": "Room",
         "lights": [MIRROR],
         "brightness": 20,
-        "color_mode": "color",
-        "color": [12, 24, 36],
-        "temperature": 2200,
-        "transition_ms": 250,
+        "lighting": {
+            "set_color": ["enabled"],
+            "color": [12, 24, 36],
+            "set_temperature": ["enabled"],
+            "temperature": 2200,
+            "set_transition_ms": ["enabled"],
+            "transition_ms": 250,
+        },
     }
     result = await add_group(hass, entry, data)
     assert result["type"] == data_entry_flow.FlowResultType.CREATE_ENTRY
@@ -1758,10 +1796,7 @@ async def test_group_color_mode_keeps_both_values_and_can_turn_lights_off(ha):
     form = await hass.config_entries.subentries.async_init(
         (entry.entry_id, GROUP), context=context
     )
-    off_data = {
-        key: value for key, value in data.items() if key not in ("color", "temperature")
-    }
-    result = await configure_group(hass, form["flow_id"], off_data | {"brightness": 0})
+    result = await configure_group(hass, form["flow_id"], data | {"brightness": 0})
     assert result["reason"] == "reconfigure_successful"
     await hass.async_block_till_done()
     assert hass.states.is_state(MIRROR, STATE_OFF)
@@ -1770,7 +1805,7 @@ async def test_group_color_mode_keeps_both_values_and_can_turn_lights_off(ha):
     form = await hass.config_entries.subentries.async_init(
         (entry.entry_id, GROUP), context=context
     )
-    fields = form["data_schema"].schema
+    fields = form["data_schema"].schema["lighting"].schema.schema
     assert next(field for field in fields if field == "color").description[
         "suggested_value"
     ] == [12, 24, 36]
@@ -1781,7 +1816,7 @@ async def test_group_color_mode_keeps_both_values_and_can_turn_lights_off(ha):
         == 2200
     )
     result = await configure_group(
-        hass, form["flow_id"], data | {"color_mode": "temperature"}
+        hass, form["flow_id"], data | {"lighting": data["lighting"] | {"set_color": []}}
     )
     assert result["reason"] == "reconfigure_successful"
     await hass.async_block_till_done()
@@ -1808,8 +1843,7 @@ async def test_individual_color_modes_allow_native_and_converted_colors(
         hass, group["flow_id"], {"next_step_id": "choose_mirror"}
     )
     fields = form["data_schema"].schema
-    modes = fields["color_mode"].serialize()["selector"]["select"]
-    assert modes["options"] == ["group", "temperature", "color"]
-    assert modes["mode"] == "list"
     assert fields["brightness"].serialize()["selector"]["number"]["mode"] == "box"
-    assert "temperature" in fields and "color" in fields
+    lighting = fields["lighting"].schema.schema
+    assert "temperature" in lighting and "color" in lighting
+    assert "set_temperature" in lighting and "set_color" in lighting
