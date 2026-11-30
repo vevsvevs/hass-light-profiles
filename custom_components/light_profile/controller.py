@@ -5,6 +5,7 @@ import logging
 from collections.abc import Callable, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass
+from datetime import UTC, datetime, time
 from functools import partial
 from typing import Any
 
@@ -33,9 +34,14 @@ from homeassistant.core import (
 )
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_send
-from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.event import (
+    async_track_point_in_utc_time,
+    async_track_state_change_event,
+    async_track_time_change,
+)
 from homeassistant.helpers.service import entity_service_call
 from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
 
 from .const import (
     BRIGHTNESS,
@@ -64,6 +70,7 @@ from .daylight import (
     reported_settings,
     restore_missing,
 )
+from .schedule import ProfileSchedule
 from .sources import BROWSER_SOURCE, SourceTracker
 
 _LOGGER = logging.getLogger(__name__)
@@ -156,6 +163,10 @@ class LightProfiles:
         self.hass = hass
         self._profiles: dict[str, Profile] = {}
         self._enabled: set[str] = set()
+        self._schedules: dict[str, ProfileSchedule] = {}
+        self._schedule_listeners: dict[str, list[Callable[[], None]]] = {}
+        self._timer_listeners: dict[str, Callable[[], None]] = {}
+        self._deadlines: dict[str, float] = {}
         self._group_overrides: dict[str, dict[str, bool]] = {}
         self._lights: dict[str, Group] = {}
         self._tracked: set[str] = set()
@@ -178,6 +189,7 @@ class LightProfiles:
     async def async_load(self) -> None:
         if data := await self._store.async_load():
             self._enabled = set(data["enabled"])
+            self._deadlines = data.get("deadlines", {})
             self._group_overrides = data.get("group_overrides", {})
             self._last_day, self._desired_settings, self._pending = (
                 {
@@ -195,6 +207,7 @@ class LightProfiles:
     def _storage_data(self) -> dict[str, Any]:
         return {
             "enabled": sorted(self._enabled),
+            "deadlines": dict(self._deadlines),
             "group_overrides": dict(self._group_overrides),
             "last_day": dict(self._last_day),
             "baseline": dict(self._desired_settings),
@@ -225,7 +238,11 @@ class LightProfiles:
         )
 
     async def async_set_profile(
-        self, entry_id: str, priority: int, subentries: Mapping[str, ConfigSubentry]
+        self,
+        entry_id: str,
+        priority: int,
+        subentries: Mapping[str, ConfigSubentry],
+        schedule: ProfileSchedule,
     ) -> None:
         groups = [
             Group.from_config(entry.subentry_id, entry.data)
@@ -239,6 +256,7 @@ class LightProfiles:
         async with self._lock:
             previous = self._profiles.get(entry_id)
             if profile == previous:
+                await self._set_schedule(entry_id, schedule)
                 return
             self._profiles[entry_id] = profile
             previous_overrides = self._group_overrides.get(entry_id, {})
@@ -263,16 +281,92 @@ class LightProfiles:
                 else:
                     self._profiles[entry_id] = previous
                 raise
+            await self._set_schedule(entry_id, schedule)
             async_dispatcher_send(self.hass, PROFILE_STATE_UPDATED, entry_id)
+
+    @callback
+    def _cancel_schedule(self, entry_id: str) -> None:
+        self._schedules.pop(entry_id, None)
+        for cancel in self._schedule_listeners.pop(entry_id, ()):
+            cancel()
+        if cancel := self._timer_listeners.pop(entry_id, None):
+            cancel()
+
+    async def _set_schedule(self, entry_id: str, schedule: ProfileSchedule) -> None:
+        previous = self._schedules.get(entry_id)
+        if previous == schedule:
+            return
+        self._cancel_schedule(entry_id)
+        self._schedules[entry_id] = schedule
+        self._schedule_listeners[entry_id] = [
+            async_track_time_change(
+                self.hass,
+                partial(self._run_schedule, entry_id, schedule, when),
+                hour=when.hour,
+                minute=when.minute,
+                second=when.second,
+            )
+            for when in sorted({when for _, when in schedule.on | schedule.off})
+        ]
+        await self._refresh_timer(
+            entry_id,
+            restart=previous is not None and previous.duration != schedule.duration,
+        )
+
+    async def _run_schedule(
+        self, entry_id: str, schedule: ProfileSchedule, when: time, now: datetime
+    ) -> None:
+        async with self._lock:
+            if self._schedules.get(entry_id) is not schedule:
+                return
+            slot = (now.weekday(), when)
+            if slot in schedule.off:
+                await self._set_enabled(entry_id, False)
+            elif slot in schedule.on:
+                await self._set_enabled(entry_id, True)
+
+    async def _refresh_timer(self, entry_id: str, *, restart: bool = False) -> None:
+        if cancel := self._timer_listeners.pop(entry_id, None):
+            cancel()
+        previous_deadline = self._deadlines.get(entry_id)
+        schedule = self._schedules.get(entry_id)
+        if schedule and schedule.duration and entry_id in self._enabled:
+            deadline = previous_deadline
+            if deadline is None or restart:
+                deadline = (dt_util.utcnow() + schedule.duration).timestamp()
+            self._deadlines[entry_id] = deadline
+            self._timer_listeners[entry_id] = async_track_point_in_utc_time(
+                self.hass,
+                partial(self._expire_timer, entry_id, schedule, deadline),
+                datetime.fromtimestamp(deadline, UTC),
+            )
+        else:
+            self._deadlines.pop(entry_id, None)
+        if previous_deadline != self._deadlines.get(entry_id):
+            await self.async_save()
+
+    async def _expire_timer(
+        self, entry_id: str, schedule: ProfileSchedule, deadline: float, _: datetime
+    ) -> None:
+        async with self._lock:
+            if (
+                self._schedules.get(entry_id) is not schedule
+                or self._deadlines.get(entry_id) != deadline
+            ):
+                return
+            self._timer_listeners.pop(entry_id, None)
+            await self._set_enabled(entry_id, False)
 
     async def async_unload_profile(self, entry_id: str) -> None:
         async with self._lock:
+            self._cancel_schedule(entry_id)
             self._profiles.pop(entry_id, None)
             await self._reconcile()
 
     async def async_forget_profile(self, entry_id: str) -> None:
         async with self._lock:
             self._enabled.discard(entry_id)
+            self._deadlines.pop(entry_id, None)
             self._group_overrides.pop(entry_id, None)
             if not self.hass.config_entries.async_entries(DOMAIN):
                 self._last_day.clear()
@@ -289,41 +383,48 @@ class LightProfiles:
         self, entry_id: str, enabled: bool, group_id: str | None = None
     ) -> None:
         async with self._lock:
-            was_enabled = entry_id in self._enabled
-            previous = self._group_overrides.get(entry_id, {})
-            if group_id is None:
-                if was_enabled == enabled and not previous:
-                    return
-                self._group_overrides.pop(entry_id, None)
-                if enabled:
-                    self._enabled.add(entry_id)
-                else:
-                    self._enabled.discard(entry_id)
+            await self._set_enabled(entry_id, enabled, group_id)
+
+    async def _set_enabled(
+        self, entry_id: str, enabled: bool, group_id: str | None = None
+    ) -> None:
+        was_enabled = entry_id in self._enabled
+        previous = self._group_overrides.get(entry_id, {})
+        if group_id is None:
+            if was_enabled == enabled and not previous:
+                return
+            self._group_overrides.pop(entry_id, None)
+            if enabled:
+                self._enabled.add(entry_id)
             else:
-                if self._group_is_on(entry_id, group_id) == enabled:
-                    return
-                overrides = previous.copy()
-                if enabled == was_enabled:
-                    overrides.pop(group_id)
-                else:
-                    overrides[group_id] = enabled
-                if overrides:
-                    self._group_overrides[entry_id] = overrides
-                else:
-                    self._group_overrides.pop(entry_id, None)
-            try:
-                await self._reconcile()
-            except HomeAssistantError:
-                if was_enabled:
-                    self._enabled.add(entry_id)
-                else:
-                    self._enabled.discard(entry_id)
-                if previous:
-                    self._group_overrides[entry_id] = previous
-                else:
-                    self._group_overrides.pop(entry_id, None)
-                raise
-            async_dispatcher_send(self.hass, PROFILE_STATE_UPDATED, entry_id)
+                self._enabled.discard(entry_id)
+        else:
+            if self._group_is_on(entry_id, group_id) == enabled:
+                return
+            overrides = previous.copy()
+            if enabled == was_enabled:
+                overrides.pop(group_id)
+            else:
+                overrides[group_id] = enabled
+            if overrides:
+                self._group_overrides[entry_id] = overrides
+            else:
+                self._group_overrides.pop(entry_id, None)
+        try:
+            await self._reconcile()
+        except HomeAssistantError:
+            if was_enabled:
+                self._enabled.add(entry_id)
+            else:
+                self._enabled.discard(entry_id)
+            if previous:
+                self._group_overrides[entry_id] = previous
+            else:
+                self._group_overrides.pop(entry_id, None)
+            raise
+        if group_id is None and was_enabled != enabled:
+            await self._refresh_timer(entry_id)
+        async_dispatcher_send(self.hass, PROFILE_STATE_UPDATED, entry_id)
 
     async def _reconcile(self, *, apply: bool = True) -> None:
         profiles = sorted(self._profiles.items(), key=lambda item: item[1].priority)

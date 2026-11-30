@@ -14,6 +14,12 @@ Light Profiles is a custom Home Assistant integration that applies lighting pres
 
 New switches use stable IDs such as `switch.light_profile_k4f7` and `switch.light_profile_k4f7_group_n5q7`. When editing a profile or group, its entity ID appears below the name. Select lights by area, device, entity, or label. Saving records the lights in the selection at that moment. Recreate profiles and groups made with earlier versions to use this ID format.
 
+## Profile schedules
+
+In the profile settings, add as many turn-on and turn-off schedules as needed. Each selects a local Home Assistant time and one or more weekdays. If both actions are due at the same time, turn-off takes precedence. Weekly events missed while Home Assistant was stopped are skipped.
+
+The optional auto-off timer starts when the entire profile turns on, including by schedule or voice. Turning on an individual group leaves the timer alone. The timer keeps its deadline across restarts and turns the profile off on startup if the deadline has passed.
+
 ## Local Assist
 
 In a group's settings, select an optional **Area**. Each group has its own switch. Voice commands that name an area control all groups currently assigned to it.

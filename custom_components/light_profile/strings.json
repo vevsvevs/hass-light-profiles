@@ -6,18 +6,25 @@
         "title": "Add a lighting profile",
         "data": {
           "name": "Profile name",
-          "priority": "Priority"
+          "priority": "Priority",
+          "auto_off": "Auto-off timer",
+          "schedule_on": "Turn-on schedules",
+          "schedule_off": "Turn-off schedules"
         },
         "data_description": {
           "name": "Enter a profile name",
-          "priority": "Higher numbers take precedence"
+          "priority": "Higher numbers take precedence",
+          "auto_off": "Counts down when the entire profile is turned on. Leave blank or enter 0 to disable the timer",
+          "schedule_on": "Select a time in the Home Assistant time zone and the days of the week for each schedule",
+          "schedule_off": "If turn-on and turn-off are scheduled for the same time, the profile turns off"
         }
       }
     },
     "error": {
       "empty_profile_name": "Enter a profile name.",
       "invalid_priority": "Enter a whole number.",
-      "duplicate_priority": "Another profile already uses this priority."
+      "duplicate_priority": "Another profile already uses this priority.",
+      "incomplete_schedule": "Enter a time and select at least one day of the week for each schedule"
     },
     "abort": {
       "already_configured": "A profile with this priority already exists."
@@ -159,18 +166,25 @@
         "title": "Edit a lighting profile",
         "data": {
           "name": "Profile name",
-          "priority": "Priority"
+          "priority": "Priority",
+          "auto_off": "Auto-off timer",
+          "schedule_on": "Turn-on schedules",
+          "schedule_off": "Turn-off schedules"
         },
         "data_description": {
           "name": "Entity ID: {identifier}",
-          "priority": "Higher numbers take precedence"
+          "priority": "Higher numbers take precedence",
+          "auto_off": "Counts down when the entire profile is turned on. Leave blank or enter 0 to disable the timer",
+          "schedule_on": "Select a time in the Home Assistant time zone and the days of the week for each schedule",
+          "schedule_off": "If turn-on and turn-off are scheduled for the same time, the profile turns off"
         }
       }
     },
     "error": {
       "empty_profile_name": "Enter a profile name.",
       "invalid_priority": "Enter a whole number.",
-      "duplicate_priority": "Another profile already uses this priority."
+      "duplicate_priority": "Another profile already uses this priority.",
+      "incomplete_schedule": "Enter a time and select at least one day of the week for each schedule"
     }
   },
   "selector": {
@@ -185,6 +199,19 @@
         "set_temperature": "Set color temperature",
         "set_color": "Set RGB color",
         "set_transition_ms": "Set transition time"
+      }
+    },
+    "schedule": {
+      "time": "Time",
+      "days": "Days of the week",
+      "options": {
+        "mon": "Monday",
+        "tue": "Tuesday",
+        "wed": "Wednesday",
+        "thu": "Thursday",
+        "fri": "Friday",
+        "sat": "Saturday",
+        "sun": "Sunday"
       }
     }
   }

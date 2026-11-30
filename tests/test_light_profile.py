@@ -1923,3 +1923,89 @@ async def test_unchecked_brightness_keeps_initial_level_and_restores_latest_requ
         hass, "turn_off", {"entity_id": profile_switch(hass, low)}, domain="switch"
     )
     assert lights[MIRROR].brightness == 220
+
+
+@pytest.mark.asyncio
+async def test_profile_schedules_and_global_auto_off(ha, monkeypatch):
+    from datetime import UTC, datetime
+
+    from custom_components.light_profile import controller
+
+    hass, _ = ha
+    timers = []
+    weekly = {}
+
+    def track_weekly(hass, action, *, hour, minute, second):
+        key = hour, minute, second
+        weekly[key] = action
+        return lambda: weekly.pop(key, None)
+
+    def track_timer(hass, action, deadline):
+        timers.append((action, deadline))
+        return Mock()
+
+    monkeypatch.setattr(controller, "async_track_time_change", track_weekly)
+    monkeypatch.setattr(controller, "async_track_point_in_utc_time", track_timer)
+
+    entry = await install(hass)
+    await add_group(hass, entry, {"name": "Room", "lights": [MIRROR]})
+    flow = await hass.config_entries.options.async_init(entry.entry_id)
+    assert list(flow["data_schema"].schema) == [
+        "name",
+        "priority",
+        "auto_off",
+        "schedule_on",
+        "schedule_off",
+    ]
+    settings = {
+        "name": entry.title,
+        "priority": 10,
+        "auto_off": {"minutes": 20},
+        "schedule_on": [
+            {"time": "22:00:00", "days": ["mon", "tue"]},
+            {"time": "23:00:00", "days": ["fri"]},
+        ],
+        "schedule_off": [{"time": "23:00:00", "days": ["fri", "sun"]}],
+    }
+    result = await hass.config_entries.options.async_configure(
+        flow["flow_id"],
+        settings | {"schedule_on": [{"time": "22:00:00", "days": []}]},
+    )
+    assert result["errors"] == {"schedule_on": "incomplete_schedule"}
+    await hass.config_entries.options.async_configure(flow["flow_id"], settings)
+    await hass.async_block_till_done()
+    assert set(weekly) == {(22, 0, 0), (23, 0, 0)}
+
+    switch = profile_switch(hass, entry)
+    friday = datetime(2026, 11, 27, 23, tzinfo=UTC)
+    monday = datetime(2026, 11, 30, 22, tzinfo=UTC)
+    await weekly[(22, 0, 0)](friday)
+    assert hass.states.is_state(switch, STATE_OFF)
+    await weekly[(22, 0, 0)](monday)
+    assert hass.states.is_state(switch, STATE_ON)
+    assert len(timers) == 1
+    await weekly[(22, 0, 0)](monday)
+    assert len(timers) == 1
+
+    # Reattaching the entry keeps the original timer deadline.
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert timers[0][1] == timers[1][1]
+    await timers[0][0](timers[0][1])
+    assert hass.states.is_state(switch, STATE_ON)
+    await timers[1][0](timers[1][1])
+    assert hass.states.is_state(switch, STATE_OFF)
+
+    await action(hass, "turn_on", {"entity_id": switch}, domain="switch")
+    await weekly[(23, 0, 0)](friday)
+    assert hass.states.is_state(switch, STATE_OFF)
+    flow = await hass.config_entries.options.async_init(entry.entry_id)
+    for key in ("auto_off", "schedule_on", "schedule_off"):
+        mark = next(field for field in flow["data_schema"].schema if field == key)
+        assert mark.description["suggested_value"] == settings[key]
+    await hass.config_entries.options.async_configure(
+        flow["flow_id"], {"name": entry.title, "priority": 10}
+    )
+    await hass.async_block_till_done()
+    assert not weekly
+    assert not set(settings).difference({"name", "priority"}).intersection(entry.data)

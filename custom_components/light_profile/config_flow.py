@@ -36,6 +36,7 @@ from homeassistant.helpers.target import (
 from homeassistant.helpers.translation import async_get_translations
 
 from .const import (
+    AUTO_OFF,
     BRIGHTNESS,
     COLOR,
     CONFIGURE_EFFECTS,
@@ -53,10 +54,14 @@ from .const import (
     LIGHTING_FIELDS,
     LIGHTS,
     PRIORITY,
+    SCHEDULE_FIELDS,
+    SCHEDULE_OFF,
+    SCHEDULE_ON,
     SOURCES,
     SWITCH_CODE,
     TEMPERATURE,
     TRANSITION_MS,
+    WEEKDAYS,
     group_switch_id,
     lighting_flags,
     switch_object_id,
@@ -107,12 +112,65 @@ def _lighting_errors(settings: dict[str, Any]) -> dict[str, str]:
     return {}
 
 
-PROFILE_SCHEMA = vol.Schema(
-    {
-        vol.Optional(CONF_NAME): selector.TextSelector(),
-        vol.Optional(PRIORITY): selector.NumberSelector({"mode": "box", "step": 1}),
-    }
-)
+async def _profile_schema(hass: HomeAssistant) -> vol.Schema:
+    language = await _form_language(hass)
+    labels = await async_get_translations(hass, language, "selector", {DOMAIN})
+    prefix = f"component.{DOMAIN}.selector.schedule"
+    weekday_names = (
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+        "Sunday",
+    )
+    schedule = selector.ObjectSelector(
+        {
+            "multiple": True,
+            "label_field": "time",
+            "description_field": "days",
+            "fields": {
+                "time": {
+                    "label": labels.get(f"{prefix}.time", "Time"),
+                    "selector": selector.TimeSelector(),
+                },
+                "days": {
+                    "label": labels.get(f"{prefix}.days", "Days of the week"),
+                    "selector": selector.SelectSelector(
+                        {
+                            "options": [
+                                {
+                                    "value": day,
+                                    "label": labels.get(
+                                        f"{prefix}.options.{day}", name
+                                    ),
+                                }
+                                for day, name in zip(
+                                    WEEKDAYS, weekday_names, strict=True
+                                )
+                            ],
+                            "mode": selector.SelectSelectorMode.LIST,
+                            "multiple": True,
+                        }
+                    ),
+                },
+            },
+        }
+    )
+    return vol.Schema(
+        {
+            vol.Optional(CONF_NAME): selector.TextSelector(),
+            vol.Optional(PRIORITY): selector.NumberSelector({"mode": "box", "step": 1}),
+            vol.Optional(AUTO_OFF): selector.DurationSelector(),
+            vol.Optional(SCHEDULE_ON): schedule,
+            vol.Optional(SCHEDULE_OFF): schedule,
+        }
+    )
+
+
+def _schedule_values(data: dict[str, Any]) -> dict[str, Any]:
+    return {key: data[key] for key in SCHEDULE_FIELDS if data.get(key)}
 
 
 def _new_switch_code(
@@ -225,12 +283,15 @@ class LightProfileConfigFlow(ConfigFlow, domain=DOMAIN):
                     title=title,
                     data={
                         PRIORITY: priority,
+                        **_schedule_values(user_input),
                         SWITCH_CODE: _new_switch_code(self.hass, used),
                     },
                 )
         return self.async_show_form(
             step_id="user",
-            data_schema=self.add_suggested_values_to_schema(PROFILE_SCHEMA, defaults),
+            data_schema=self.add_suggested_values_to_schema(
+                await _profile_schema(self.hass), defaults
+            ),
             errors=errors,
         )
 
@@ -255,7 +316,11 @@ class LightProfileOptionsFlow(OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         entry = self.config_entry
-        defaults = {CONF_NAME: entry.title, PRIORITY: entry.data[PRIORITY]}
+        defaults = {
+            CONF_NAME: entry.title,
+            PRIORITY: entry.data[PRIORITY],
+            **_schedule_values(entry.data),
+        }
         errors = {}
         if user_input is not None:
             defaults = user_input
@@ -271,13 +336,23 @@ class LightProfileOptionsFlow(OptionsFlow):
                 self.hass.config_entries.async_update_entry(
                     entry,
                     title=title,
-                    data={**entry.data, PRIORITY: priority},
+                    data={
+                        **{
+                            key: value
+                            for key, value in entry.data.items()
+                            if key not in SCHEDULE_FIELDS
+                        },
+                        PRIORITY: priority,
+                        **_schedule_values(user_input),
+                    },
                     unique_id=str(priority),
                 )
                 return self.async_create_entry(title="", data=entry.options)
         return self.async_show_form(
             step_id="init",
-            data_schema=self.add_suggested_values_to_schema(PROFILE_SCHEMA, defaults),
+            data_schema=self.add_suggested_values_to_schema(
+                await _profile_schema(self.hass), defaults
+            ),
             errors=errors,
             description_placeholders={
                 IDENTIFIER: _switch_identifier(
@@ -303,6 +378,12 @@ def _profile_values(
         DOMAIN, match_context={"unique_id": str(priority)}
     ):
         errors[PRIORITY] = "duplicate_priority"
+    for key in (SCHEDULE_ON, SCHEDULE_OFF):
+        if any(
+            not row.get("time") or not row.get("days")
+            for row in user_input.get(key, ())
+        ):
+            errors[key] = "incomplete_schedule"
     return title, priority, errors
 
 

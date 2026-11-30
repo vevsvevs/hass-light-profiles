@@ -9,6 +9,7 @@ from homeassistant.helpers.typing import ConfigType
 
 from .const import DATA_ASSIST, DOMAIN, GROUP, PRIORITY, SWITCH_CODE
 from .controller import LightProfiles
+from .schedule import ProfileSchedule
 
 PLATFORMS = (Platform.SWITCH,)
 DATA_CONTROLLER = "light_profile.controller"
@@ -56,7 +57,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: LightProfileEntry) -> bo
 
 async def _async_update_profile(hass: HomeAssistant, entry: LightProfileEntry) -> None:
     await entry.runtime_data.async_set_profile(
-        entry.entry_id, entry.data[PRIORITY], entry.subentries
+        entry.entry_id,
+        entry.data[PRIORITY],
+        entry.subentries,
+        ProfileSchedule.from_config(entry.data),
     )
 
 
