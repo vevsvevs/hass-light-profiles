@@ -16,7 +16,7 @@ New switches use stable IDs such as `switch.light_profile_k4f7` and `switch.ligh
 
 ## Profile schedules
 
-In the profile settings, add as many turn-on and turn-off schedules as needed. Each selects a local Home Assistant time and one or more weekdays. If both actions are due at the same time, turn-off takes precedence. Weekly events missed while Home Assistant was stopped are skipped.
+In the profile settings, add as many turn-on and turn-off schedules as needed. Each selects a local Home Assistant time and one or more weekdays. Each entry can also run a Home Assistant script after the profile action. If turn-on and turn-off are due at the same time, only the turn-off entries apply. Weekly events missed while Home Assistant was stopped are skipped.
 
 The optional auto-off timer starts when the entire profile turns on, including by schedule or voice. Turning on an individual group leaves the timer alone. The timer keeps its deadline across restarts and turns the profile off on startup if the deadline has passed.
 

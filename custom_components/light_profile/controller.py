@@ -15,6 +15,7 @@ from homeassistant.components.light.const import LightServiceArgument as Arg
 from homeassistant.components.light.helper import preprocess_turn_on_alternatives
 from homeassistant.config_entries import ConfigSubentry
 from homeassistant.const import (
+    ATTR_ENTITY_ID,
     MATCH_ALL,
     SERVICE_TOGGLE,
     SERVICE_TURN_OFF,
@@ -306,7 +307,9 @@ class LightProfiles:
                 minute=when.minute,
                 second=when.second,
             )
-            for when in sorted({when for _, when in schedule.on | schedule.off})
+            for when in sorted(
+                {when for _, when in schedule.on.keys() | schedule.off.keys()}
+            )
         ]
         await self._refresh_timer(
             entry_id,
@@ -321,9 +324,22 @@ class LightProfiles:
                 return
             slot = (now.weekday(), when)
             if slot in schedule.off:
-                await self._set_enabled(entry_id, False)
+                enabled, scripts = False, schedule.off[slot]
             elif slot in schedule.on:
-                await self._set_enabled(entry_id, True)
+                enabled, scripts = True, schedule.on[slot]
+            else:
+                return
+            await self._set_enabled(entry_id, enabled)
+
+        if scripts:
+            try:
+                await self.hass.services.async_call(
+                    "script", SERVICE_TURN_ON, {ATTR_ENTITY_ID: list(scripts)}
+                )
+            except HomeAssistantError as err:
+                _LOGGER.warning(
+                    "Could not start scheduled scripts %s: %s", scripts, err
+                )
 
     async def _refresh_timer(self, entry_id: str, *, restart: bool = False) -> None:
         if cancel := self._timer_listeners.pop(entry_id, None):

@@ -204,6 +204,7 @@
     "schedule": {
       "time": "Time",
       "days": "Days of the week",
+      "script": "Run script",
       "options": {
         "mon": "Monday",
         "tue": "Tuesday",

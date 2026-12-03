@@ -1934,6 +1934,14 @@ async def test_profile_schedules_and_global_auto_off(ha, monkeypatch):
     hass, _ = ha
     timers = []
     weekly = {}
+    script_calls = []
+
+    def record_script_call(event):
+        data = event.data
+        if data["domain"] == "script" and data["service"] == "turn_on":
+            script_calls.append(
+                (data["service_data"]["entity_id"], hass.states.get(switch).state)
+            )
 
     def track_weekly(hass, action, *, hour, minute, second):
         key = hour, minute, second
@@ -1962,10 +1970,13 @@ async def test_profile_schedules_and_global_auto_off(ha, monkeypatch):
         "priority": 10,
         "auto_off": {"minutes": 20},
         "schedule_on": [
-            {"time": "22:00:00", "days": ["mon", "tue"]},
-            {"time": "23:00:00", "days": ["fri"]},
+            {"time": "22:00:00", "days": ["mon", "tue"], "script": "script.inner"},
+            {"time": "23:00:00", "days": ["fri"], "script": "script.outer"},
         ],
-        "schedule_off": [{"time": "23:00:00", "days": ["fri", "sun"]}],
+        "schedule_off": [
+            {"time": "23:00:00", "days": ["fri"], "script": "script.inner"},
+            {"time": "23:00:00", "days": ["sun"]},
+        ],
     }
     result = await hass.config_entries.options.async_configure(
         flow["flow_id"],
@@ -1977,6 +1988,7 @@ async def test_profile_schedules_and_global_auto_off(ha, monkeypatch):
     assert set(weekly) == {(22, 0, 0), (23, 0, 0)}
 
     switch = profile_switch(hass, entry)
+    hass.bus.async_listen("call_service", record_script_call)
     friday = datetime(2026, 11, 27, 23, tzinfo=UTC)
     monday = datetime(2026, 11, 30, 22, tzinfo=UTC)
     await weekly[(22, 0, 0)](friday)
@@ -1986,6 +1998,8 @@ async def test_profile_schedules_and_global_auto_off(ha, monkeypatch):
     assert len(timers) == 1
     await weekly[(22, 0, 0)](monday)
     assert len(timers) == 1
+    await hass.async_block_till_done()
+    assert script_calls == [(["script.inner"], STATE_ON)] * 2
 
     # Reattaching the entry keeps the original timer deadline.
     await hass.config_entries.async_reload(entry.entry_id)
@@ -1999,6 +2013,14 @@ async def test_profile_schedules_and_global_auto_off(ha, monkeypatch):
     await action(hass, "turn_on", {"entity_id": switch}, domain="switch")
     await weekly[(23, 0, 0)](friday)
     assert hass.states.is_state(switch, STATE_OFF)
+    await hass.async_block_till_done()
+    assert script_calls == [(["script.inner"], STATE_ON)] * 2 + [
+        (["script.inner"], STATE_OFF)
+    ]
+    await weekly[(23, 0, 0)](datetime(2026, 11, 29, 23, tzinfo=UTC))
+    await hass.async_block_till_done()
+    assert len(script_calls) == 3
+    assert hass.states.is_state(SHOWER, STATE_ON)
     flow = await hass.config_entries.options.async_init(entry.entry_id)
     for key in ("auto_off", "schedule_on", "schedule_off"):
         mark = next(field for field in flow["data_schema"].schema if field == key)

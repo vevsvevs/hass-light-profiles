@@ -155,6 +155,10 @@ async def _profile_schema(hass: HomeAssistant) -> vol.Schema:
                         }
                     ),
                 },
+                "script": {
+                    "label": labels.get(f"{prefix}.script", "Run script"),
+                    "selector": selector.EntitySelector({"domain": "script"}),
+                },
             },
         }
     )
