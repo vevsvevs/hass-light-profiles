@@ -31,7 +31,9 @@ PRIORITY = "priority"
 AUTO_OFF = "auto_off"
 SCHEDULE_ON = "schedule_on"
 SCHEDULE_OFF = "schedule_off"
-SCHEDULE_FIELDS = (AUTO_OFF, SCHEDULE_ON, SCHEDULE_OFF)
+ACTION_ON = "action_on"
+ACTION_OFF = "action_off"
+PROFILE_FIELDS = (ACTION_ON, ACTION_OFF, AUTO_OFF, SCHEDULE_ON, SCHEDULE_OFF)
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 IDENTIFIER = "identifier"
 

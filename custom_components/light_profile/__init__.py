@@ -7,7 +7,15 @@ from homeassistant.exceptions import ConfigEntryError, HomeAssistantError
 from homeassistant.helpers.translation import async_invalidate_translations
 from homeassistant.helpers.typing import ConfigType
 
-from .const import DATA_ASSIST, DOMAIN, GROUP, PRIORITY, SWITCH_CODE
+from .const import (
+    ACTION_OFF,
+    ACTION_ON,
+    DATA_ASSIST,
+    DOMAIN,
+    GROUP,
+    PRIORITY,
+    SWITCH_CODE,
+)
 from .controller import LightProfiles
 from .schedule import ProfileSchedule
 
@@ -61,6 +69,8 @@ async def _async_update_profile(hass: HomeAssistant, entry: LightProfileEntry) -
         entry.data[PRIORITY],
         entry.subentries,
         ProfileSchedule.from_config(entry.data),
+        action_on=entry.data.get(ACTION_ON),
+        action_off=entry.data.get(ACTION_OFF),
     )
 
 

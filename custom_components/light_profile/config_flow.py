@@ -36,6 +36,8 @@ from homeassistant.helpers.target import (
 from homeassistant.helpers.translation import async_get_translations
 
 from .const import (
+    ACTION_OFF,
+    ACTION_ON,
     AUTO_OFF,
     BRIGHTNESS,
     COLOR,
@@ -54,7 +56,7 @@ from .const import (
     LIGHTING_FIELDS,
     LIGHTS,
     PRIORITY,
-    SCHEDULE_FIELDS,
+    PROFILE_FIELDS,
     SCHEDULE_OFF,
     SCHEDULE_ON,
     SOURCES,
@@ -155,10 +157,6 @@ async def _profile_schema(hass: HomeAssistant) -> vol.Schema:
                         }
                     ),
                 },
-                "script": {
-                    "label": labels.get(f"{prefix}.script", "Run script"),
-                    "selector": selector.EntitySelector({"domain": "script"}),
-                },
             },
         }
     )
@@ -166,6 +164,12 @@ async def _profile_schema(hass: HomeAssistant) -> vol.Schema:
         {
             vol.Optional(CONF_NAME): selector.TextSelector(),
             vol.Optional(PRIORITY): selector.NumberSelector({"mode": "box", "step": 1}),
+            vol.Optional(ACTION_ON): selector.EntitySelector(
+                {"domain": ["scene", "script"]}
+            ),
+            vol.Optional(ACTION_OFF): selector.EntitySelector(
+                {"domain": ["scene", "script"]}
+            ),
             vol.Optional(AUTO_OFF): selector.DurationSelector(),
             vol.Optional(SCHEDULE_ON): schedule,
             vol.Optional(SCHEDULE_OFF): schedule,
@@ -173,8 +177,16 @@ async def _profile_schema(hass: HomeAssistant) -> vol.Schema:
     )
 
 
-def _schedule_values(data: dict[str, Any]) -> dict[str, Any]:
-    return {key: data[key] for key in SCHEDULE_FIELDS if data.get(key)}
+def _profile_settings(data: dict[str, Any]) -> dict[str, Any]:
+    settings = {key: data[key] for key in PROFILE_FIELDS if data.get(key)}
+    # Older schedules can contain a per-row script. The profile now owns actions.
+    for key in (SCHEDULE_ON, SCHEDULE_OFF):
+        if key in settings:
+            settings[key] = [
+                {field: row[field] for field in ("time", "days") if field in row}
+                for row in settings[key]
+            ]
+    return settings
 
 
 def _new_switch_code(
@@ -287,7 +299,7 @@ class LightProfileConfigFlow(ConfigFlow, domain=DOMAIN):
                     title=title,
                     data={
                         PRIORITY: priority,
-                        **_schedule_values(user_input),
+                        **_profile_settings(user_input),
                         SWITCH_CODE: _new_switch_code(self.hass, used),
                     },
                 )
@@ -323,7 +335,7 @@ class LightProfileOptionsFlow(OptionsFlow):
         defaults = {
             CONF_NAME: entry.title,
             PRIORITY: entry.data[PRIORITY],
-            **_schedule_values(entry.data),
+            **_profile_settings(entry.data),
         }
         errors = {}
         if user_input is not None:
@@ -344,10 +356,10 @@ class LightProfileOptionsFlow(OptionsFlow):
                         **{
                             key: value
                             for key, value in entry.data.items()
-                            if key not in SCHEDULE_FIELDS
+                            if key not in PROFILE_FIELDS
                         },
                         PRIORITY: priority,
-                        **_schedule_values(user_input),
+                        **_profile_settings(user_input),
                     },
                     unique_id=str(priority),
                 )

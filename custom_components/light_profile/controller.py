@@ -34,6 +34,7 @@ from homeassistant.core import (
     callback,
 )
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import (
     async_track_point_in_utc_time,
@@ -155,6 +156,8 @@ class Group:
 class Profile:
     priority: int
     lights: dict[str, Group]
+    action_on: str | None
+    action_off: str | None
 
 
 class LightProfiles:
@@ -244,6 +247,9 @@ class LightProfiles:
         priority: int,
         subentries: Mapping[str, ConfigSubentry],
         schedule: ProfileSchedule,
+        *,
+        action_on: str | None,
+        action_off: str | None,
     ) -> None:
         groups = [
             Group.from_config(entry.subentry_id, entry.data)
@@ -253,6 +259,8 @@ class LightProfiles:
         profile = Profile(
             priority,
             {entity_id: group for group in groups for entity_id in group.lights},
+            action_on,
+            action_off,
         )
         async with self._lock:
             previous = self._profiles.get(entry_id)
@@ -307,9 +315,7 @@ class LightProfiles:
                 minute=when.minute,
                 second=when.second,
             )
-            for when in sorted(
-                {when for _, when in schedule.on.keys() | schedule.off.keys()}
-            )
+            for when in sorted({when for _, when in schedule.on | schedule.off})
         ]
         await self._refresh_timer(
             entry_id,
@@ -324,22 +330,9 @@ class LightProfiles:
                 return
             slot = (now.weekday(), when)
             if slot in schedule.off:
-                enabled, scripts = False, schedule.off[slot]
+                await self._set_enabled(entry_id, False)
             elif slot in schedule.on:
-                enabled, scripts = True, schedule.on[slot]
-            else:
-                return
-            await self._set_enabled(entry_id, enabled)
-
-        if scripts:
-            try:
-                await self.hass.services.async_call(
-                    "script", SERVICE_TURN_ON, {ATTR_ENTITY_ID: list(scripts)}
-                )
-            except HomeAssistantError as err:
-                _LOGGER.warning(
-                    "Could not start scheduled scripts %s: %s", scripts, err
-                )
+                await self._set_enabled(entry_id, True)
 
     async def _refresh_timer(self, entry_id: str, *, restart: bool = False) -> None:
         if cancel := self._timer_listeners.pop(entry_id, None):
@@ -406,9 +399,15 @@ class LightProfiles:
     ) -> None:
         was_enabled = entry_id in self._enabled
         previous = self._group_overrides.get(entry_id, {})
+        run_action = False
         if group_id is None:
             if was_enabled == enabled and not previous:
                 return
+            run_action = (
+                not self.is_enabled(entry_id)
+                if enabled
+                else was_enabled or any(previous.values())
+            )
             self._group_overrides.pop(entry_id, None)
             if enabled:
                 self._enabled.add(entry_id)
@@ -427,7 +426,7 @@ class LightProfiles:
             else:
                 self._group_overrides.pop(entry_id, None)
         try:
-            await self._reconcile()
+            await self._reconcile(deactivating=not enabled)
         except HomeAssistantError:
             if was_enabled:
                 self._enabled.add(entry_id)
@@ -441,8 +440,28 @@ class LightProfiles:
         if group_id is None and was_enabled != enabled:
             await self._refresh_timer(entry_id)
         async_dispatcher_send(self.hass, PROFILE_STATE_UPDATED, entry_id)
+        if run_action and (profile := self._profiles.get(entry_id)):
+            if target := profile.action_on if enabled else profile.action_off:
+                await self._run_profile_action(target)
 
-    async def _reconcile(self, *, apply: bool = True) -> None:
+    async def _run_profile_action(self, target: str) -> None:
+        registry = er.async_get(self.hass)
+        entity_id = er.async_resolve_entity_id(registry, target) or target
+        domain = entity_id.partition(".")[0]
+        if domain not in ("scene", "script"):
+            return
+        try:
+            await self.hass.services.async_call(
+                domain,
+                SERVICE_TURN_ON,
+                {ATTR_ENTITY_ID: entity_id},
+            )
+        except HomeAssistantError as err:
+            _LOGGER.warning("Could not run profile action %s: %s", entity_id, err)
+
+    async def _reconcile(
+        self, *, apply: bool = True, deactivating: bool = False
+    ) -> None:
         profiles = sorted(self._profiles.items(), key=lambda item: item[1].priority)
         next_lights = {
             entity_id: group
@@ -487,11 +506,21 @@ class LightProfiles:
             self._initial_brightness.pop(entity_id, None)
             saved = self._desired_settings.pop(entity_id, None)
             desired_on = self._desired_power.pop(entity_id, None)
-            if self._applied.pop(entity_id, None) is None:
+            applied = self._applied.pop(entity_id, None)
+            off_preset = None
+            if deactivating and self.hass.states.is_state(entity_id, STATE_ON):
+                preset = previous[entity_id].preset_for(
+                    self.hass.states.get(entity_id), entity_id
+                )
+                if preset.get(Arg.BRIGHTNESS) == 0:
+                    off_preset = preset
+            if applied is None and off_preset is None:
                 continue
             if saved:
                 self._pending[entity_id] = saved
-            if desired_on:
+            if off_preset is not None:
+                targets[entity_id] = off_preset
+            elif desired_on:
                 targets[entity_id] = saved or {}
                 wake.add(entity_id)
             elif desired_on is False:

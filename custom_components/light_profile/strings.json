@@ -7,6 +7,8 @@
         "data": {
           "name": "Profile name",
           "priority": "Priority",
+          "action_on": "On profile activation",
+          "action_off": "On profile deactivation",
           "auto_off": "Auto-off timer",
           "schedule_on": "Turn-on schedules",
           "schedule_off": "Turn-off schedules"
@@ -14,6 +16,8 @@
         "data_description": {
           "name": "Enter a profile name",
           "priority": "Higher numbers take precedence",
+          "action_on": "Select a Home Assistant scene or script",
+          "action_off": "Select a Home Assistant scene or script",
           "auto_off": "Counts down when the entire profile is turned on. Leave blank or enter 0 to disable the timer",
           "schedule_on": "Select a time in the Home Assistant time zone and the days of the week for each schedule",
           "schedule_off": "If turn-on and turn-off are scheduled for the same time, the profile turns off"
@@ -167,6 +171,8 @@
         "data": {
           "name": "Profile name",
           "priority": "Priority",
+          "action_on": "On profile activation",
+          "action_off": "On profile deactivation",
           "auto_off": "Auto-off timer",
           "schedule_on": "Turn-on schedules",
           "schedule_off": "Turn-off schedules"
@@ -174,6 +180,8 @@
         "data_description": {
           "name": "Entity ID: {identifier}",
           "priority": "Higher numbers take precedence",
+          "action_on": "Select a Home Assistant scene or script",
+          "action_off": "Select a Home Assistant scene or script",
           "auto_off": "Counts down when the entire profile is turned on. Leave blank or enter 0 to disable the timer",
           "schedule_on": "Select a time in the Home Assistant time zone and the days of the week for each schedule",
           "schedule_off": "If turn-on and turn-off are scheduled for the same time, the profile turns off"
@@ -204,7 +212,6 @@
     "schedule": {
       "time": "Time",
       "days": "Days of the week",
-      "script": "Run script",
       "options": {
         "mon": "Monday",
         "tue": "Tuesday",

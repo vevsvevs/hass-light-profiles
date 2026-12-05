@@ -1938,7 +1938,7 @@ async def test_profile_schedules_and_global_auto_off(ha, monkeypatch):
 
     def record_script_call(event):
         data = event.data
-        if data["domain"] == "script" and data["service"] == "turn_on":
+        if data["domain"] in ("scene", "script") and data["service"] == "turn_on":
             script_calls.append(
                 (data["service_data"]["entity_id"], hass.states.get(switch).state)
             )
@@ -1955,12 +1955,15 @@ async def test_profile_schedules_and_global_auto_off(ha, monkeypatch):
     monkeypatch.setattr(controller, "async_track_time_change", track_weekly)
     monkeypatch.setattr(controller, "async_track_point_in_utc_time", track_timer)
 
+    hass.services.async_register("scene", "turn_on", AsyncMock())
     entry = await install(hass)
     await add_group(hass, entry, {"name": "Room", "lights": [MIRROR]})
     flow = await hass.config_entries.options.async_init(entry.entry_id)
     assert list(flow["data_schema"].schema) == [
         "name",
         "priority",
+        "action_on",
+        "action_off",
         "auto_off",
         "schedule_on",
         "schedule_off",
@@ -1969,12 +1972,14 @@ async def test_profile_schedules_and_global_auto_off(ha, monkeypatch):
         "name": entry.title,
         "priority": 10,
         "auto_off": {"minutes": 20},
+        "action_on": "script.inner",
+        "action_off": "scene.night_end",
         "schedule_on": [
-            {"time": "22:00:00", "days": ["mon", "tue"], "script": "script.inner"},
-            {"time": "23:00:00", "days": ["fri"], "script": "script.outer"},
+            {"time": "22:00:00", "days": ["mon", "tue"]},
+            {"time": "23:00:00", "days": ["fri"]},
         ],
         "schedule_off": [
-            {"time": "23:00:00", "days": ["fri"], "script": "script.inner"},
+            {"time": "23:00:00", "days": ["fri"]},
             {"time": "23:00:00", "days": ["sun"]},
         ],
     }
@@ -1999,7 +2004,7 @@ async def test_profile_schedules_and_global_auto_off(ha, monkeypatch):
     await weekly[(22, 0, 0)](monday)
     assert len(timers) == 1
     await hass.async_block_till_done()
-    assert script_calls == [(["script.inner"], STATE_ON)] * 2
+    assert script_calls == [("script.inner", STATE_ON)]
 
     # Reattaching the entry keeps the original timer deadline.
     await hass.config_entries.async_reload(entry.entry_id)
@@ -2014,15 +2019,18 @@ async def test_profile_schedules_and_global_auto_off(ha, monkeypatch):
     await weekly[(23, 0, 0)](friday)
     assert hass.states.is_state(switch, STATE_OFF)
     await hass.async_block_till_done()
-    assert script_calls == [(["script.inner"], STATE_ON)] * 2 + [
-        (["script.inner"], STATE_OFF)
+    assert script_calls == [
+        ("script.inner", STATE_ON),
+        ("scene.night_end", STATE_OFF),
+        ("script.inner", STATE_ON),
+        ("scene.night_end", STATE_OFF),
     ]
     await weekly[(23, 0, 0)](datetime(2026, 11, 29, 23, tzinfo=UTC))
     await hass.async_block_till_done()
-    assert len(script_calls) == 3
+    assert len(script_calls) == 4
     assert hass.states.is_state(SHOWER, STATE_ON)
     flow = await hass.config_entries.options.async_init(entry.entry_id)
-    for key in ("auto_off", "schedule_on", "schedule_off"):
+    for key in ("action_on", "action_off", "auto_off", "schedule_on", "schedule_off"):
         mark = next(field for field in flow["data_schema"].schema if field == key)
         assert mark.description["suggested_value"] == settings[key]
     await hass.config_entries.options.async_configure(
@@ -2031,3 +2039,30 @@ async def test_profile_schedules_and_global_auto_off(ha, monkeypatch):
     await hass.async_block_till_done()
     assert not weekly
     assert not set(settings).difference({"name", "priority"}).intersection(entry.data)
+
+
+@pytest.mark.asyncio
+async def test_deactivation_turns_off_a_lit_zero_brightness_light(ha):
+    hass, lights = ha
+    entry = await install(hass)
+    await add_group(
+        hass,
+        entry,
+        {
+            "name": "Off",
+            "lights": [MIRROR],
+            "brightness": 0,
+            "sources": ["entity:script.inner"],
+            "transition_ms": 250,
+        },
+    )
+    profile = {"entity_id": profile_switch(hass, entry)}
+    target = {"entity_id": MIRROR}
+    await action(hass, "turn_on", profile, domain="switch")
+    await action(hass, "turn_on", target, {"brightness": 175})
+    assert hass.states.is_state(MIRROR, STATE_ON)
+    await action(hass, "turn_off", profile, domain="switch")
+    assert hass.states.is_state(MIRROR, STATE_OFF)
+    assert lights[MIRROR].off_calls[-1] == {"transition": 0.25}
+    await action(hass, "turn_on", target)
+    assert lights[MIRROR].calls[-1]["brightness"] == 175

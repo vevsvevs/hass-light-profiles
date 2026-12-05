@@ -14,23 +14,18 @@ from .const import AUTO_OFF, SCHEDULE_OFF, SCHEDULE_ON, WEEKDAYS
 class ProfileSchedule:
     """Actions indexed by weekday and local time."""
 
-    on: Mapping[tuple[int, time], tuple[str, ...]]
-    off: Mapping[tuple[int, time], tuple[str, ...]]
+    on: frozenset[tuple[int, time]]
+    off: frozenset[tuple[int, time]]
     duration: timedelta
 
     @classmethod
     def from_config(cls, data: Mapping[str, Any]) -> "ProfileSchedule":
-        def slots(key: str) -> dict[tuple[int, time], tuple[str, ...]]:
-            scripts_by_slot: dict[tuple[int, time], list[str]] = {}
-            for row in data.get(key, ()):
-                when = cv.time(row["time"]).replace(microsecond=0)
-                for day in row["days"]:
-                    scripts = scripts_by_slot.setdefault(
-                        (WEEKDAYS.index(day), when), []
-                    )
-                    if (script := row.get("script")) and script not in scripts:
-                        scripts.append(script)
-            return {slot: tuple(scripts) for slot, scripts in scripts_by_slot.items()}
+        def slots(key: str) -> frozenset[tuple[int, time]]:
+            return frozenset(
+                (WEEKDAYS.index(day), cv.time(row["time"]).replace(microsecond=0))
+                for row in data.get(key, ())
+                for day in row["days"]
+            )
 
         duration = data.get(AUTO_OFF)
         return cls(
