@@ -80,6 +80,27 @@ _BROWSER = frozenset({BROWSER_SOURCE})
 _APPEARANCE = COLOR_PARAMS | {Arg.EFFECT}
 
 
+def _active_effect(value: Any) -> bool:
+    return isinstance(value, str) and value.strip().casefold() not in (
+        "",
+        "off",
+        "none",
+    )
+
+
+def _without_static_color(params: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in params.items() if key not in COLOR_PARAMS}
+
+
+def _effect_compatible(params: dict[str, Any]) -> dict[str, Any]:
+    # Some lights cancel an effect when a static color is sent with it.
+    return (
+        _without_static_color(params)
+        if _active_effect(params.get(Arg.EFFECT))
+        else params
+    )
+
+
 def _preset(data: Mapping[str, Any]) -> dict[str, Any]:
     level = data.get(BRIGHTNESS)
     settings = {}
@@ -137,19 +158,16 @@ class Group:
             group_id,
         )
 
-    def preset_for(self, state: State | None, entity_id: str) -> dict[str, Any]:
-        """Use an advertised device effect for a preset that turns the light on."""
+    def preset_for(
+        self, state: State | None, entity_id: str, *, keep_effect: Any = None
+    ) -> dict[str, Any]:
+        """Resolve the preset without cancelling an effect it does not replace."""
         preset = self.individual.get(entity_id, self.preset)
-        if (effect := preset.get(Arg.EFFECT)) is None:
-            return preset
-        effects = available_effects(state) or ()
-        if effect not in effects:
-            return {key: value for key, value in preset.items() if key != Arg.EFFECT}
-        if effect.casefold() in {"off", "none"}:
-            return preset
-
-        # A static color sent together with an effect can cancel the effect.
-        return {key: value for key, value in preset.items() if key not in COLOR_PARAMS}
+        if Arg.EFFECT in preset:
+            if preset[Arg.EFFECT] in (available_effects(state) or ()):
+                return _effect_compatible(preset)
+            preset = {key: value for key, value in preset.items() if key != Arg.EFFECT}
+        return _without_static_color(preset) if _active_effect(keep_effect) else preset
 
 
 @dataclass(frozen=True, slots=True)
@@ -537,9 +555,12 @@ class LightProfiles:
                 if group == old_group:
                     continue
                 state = self.hass.states.get(entity_id)
-                preset = group.preset_for(state, entity_id)
+                keep_effect = self._reported_effect(entity_id, state)
+                preset = group.preset_for(state, entity_id, keep_effect=keep_effect)
                 old_preset = (
-                    old_group.preset_for(state, entity_id) if old_group else None
+                    old_group.preset_for(state, entity_id, keep_effect=keep_effect)
+                    if old_group
+                    else None
                 )
                 if (
                     old_group
@@ -547,9 +568,14 @@ class LightProfiles:
                     and preset == old_preset
                 ):
                     continue
-                targets[entity_id] = self._with_initial_brightness(
-                    entity_id, self._with_handoff(entity_id, preset)
+                settings = (
+                    preset
+                    if _active_effect(keep_effect)
+                    else self._with_handoff(entity_id, preset)
                 )
+                settings = self._with_initial_brightness(entity_id, settings)
+                if settings or not _active_effect(keep_effect):
+                    targets[entity_id] = settings
                 if (
                     old_preset is not None
                     and old_preset.get(Arg.BRIGHTNESS) == 0
@@ -589,7 +615,7 @@ class LightProfiles:
                 self.hass.services.async_call(
                     LIGHT_DOMAIN,
                     SERVICE_TURN_ON,
-                    {"entity_id": entity_id, **settings},
+                    {"entity_id": entity_id, **_effect_compatible(settings)},
                     blocking=True,
                     context=context,
                 )
@@ -670,6 +696,15 @@ class LightProfiles:
             return {**preset, Arg.BRIGHTNESS: level}
         return preset
 
+    def _reported_effect(self, entity_id: str, state: State | None) -> str | None:
+        if (
+            state is not None
+            and state.state == STATE_ON
+            and self._applied.get(entity_id) != Arg.EFFECT
+        ):
+            return state.attributes.get(Arg.EFFECT)
+        return None
+
     def _with_handoff(self, entity_id: str, preset: dict[str, Any]) -> dict[str, Any]:
         """Clear the previous profile's appearance when the winner changes it."""
         previous = self._applied.get(entity_id)
@@ -743,9 +778,14 @@ class LightProfiles:
                 return None
             if entity_id in self._lights:
                 group = self._lights[entity_id]
+                state = self.hass.states.get(entity_id)
                 self._mark_applied(
                     entity_id,
-                    group.preset_for(self.hass.states.get(entity_id), entity_id),
+                    group.preset_for(
+                        state,
+                        entity_id,
+                        keep_effect=self._reported_effect(entity_id, state),
+                    ),
                 )
             elif not _requests_off(params):
                 saved = self._pending.get(entity_id)
@@ -771,7 +811,9 @@ class LightProfiles:
                         )
                     ):
                         preset = group.preset_for(
-                            self.hass.states.get(entity_id), entity_id
+                            self.hass.states.get(entity_id),
+                            entity_id,
+                            keep_effect=params.get(Arg.EFFECT),
                         )
                         settings = (
                             preset
@@ -786,7 +828,9 @@ class LightProfiles:
                             self._with_initial_brightness(entity_id, settings),
                         )
                 elif saved := self._pending.get(entity_id):
-                    call = _with_params(call, restore_missing(params, saved))
+                    call = _with_params(
+                        call, _effect_compatible(restore_missing(params, saved))
+                    )
 
         previous = self.hass.states.get(entity_id) if saved is not None else None
         task = self.hass.async_run_hass_job(original, light, call)
@@ -875,7 +919,7 @@ def _with_preset(
         preset = {key: value for key, value in preset.items() if key != Arg.BRIGHTNESS}
 
     new_params.update(preset)
-    return _with_params(call, new_params)
+    return _with_params(call, _effect_compatible(new_params))
 
 
 def _with_params(call: ServiceCall, params: dict[str, Any]) -> ServiceCall:

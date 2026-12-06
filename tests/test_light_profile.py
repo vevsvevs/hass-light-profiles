@@ -53,6 +53,7 @@ class TestLight(LightEntity):
     _attr_supported_features = LightEntityFeature.TRANSITION
     _attr_color_mode = ColorMode.RGB
     _attr_rgb_color = (255, 255, 255)
+    reset_effect_on_color = False
 
     def __init__(self, entity_id: str) -> None:
         self.entity_id = entity_id
@@ -75,6 +76,10 @@ class TestLight(LightEntity):
             self._attr_color_temp_kelvin = kwargs["color_temp_kelvin"]
         if "effect" in kwargs:
             self._attr_effect = kwargs["effect"]
+        if self.reset_effect_on_color and (
+            "rgb_color" in kwargs or "color_temp_kelvin" in kwargs
+        ):
+            self._attr_effect = "off"
         self.async_write_ha_state()
         self.called.set()
 
@@ -695,6 +700,7 @@ async def test_per_light_effects_and_daylight_restoration(ha):
     entry = await install(hass)
     for name, effects in ((MIRROR, ["off", "Rainbow"]), (SHOWER, ["Calm", "Stars"])):
         light = lights[name]
+        light.reset_effect_on_color = True
         light._attr_supported_features |= LightEntityFeature.EFFECT
         light._attr_effect_list = effects
         light.async_write_ha_state()
@@ -2066,3 +2072,53 @@ async def test_deactivation_turns_off_a_lit_zero_brightness_light(ha):
     assert lights[MIRROR].off_calls[-1] == {"transition": 0.25}
     await action(hass, "turn_on", target)
     assert lights[MIRROR].calls[-1]["brightness"] == 175
+
+
+@pytest.mark.asyncio
+async def test_profile_without_effect_preserves_active_light_effect(ha):
+    hass, lights = ha
+    entry = await install(hass)
+    light = lights[MIRROR]
+    light.reset_effect_on_color = True
+    light._attr_supported_features |= LightEntityFeature.EFFECT
+    light._attr_effect_list = ["off", "Rainbow"]
+    light.async_write_ha_state()
+
+    flow = await add_group(
+        hass,
+        entry,
+        {
+            "name": "Room",
+            "lights": [MIRROR],
+            "temperature": 2200,
+            "configure_effects": True,
+        },
+    )
+    form = await configure_group(
+        hass, flow["flow_id"], {"next_step_id": "choose_mirror"}
+    )
+    menu = await configure_group(
+        hass, form["flow_id"], {"brightness": 20, "effect": ""}
+    )
+    await configure_group(hass, menu["flow_id"], {"next_step_id": "save_group"})
+    await hass.async_block_till_done()
+
+    target = {"entity_id": MIRROR}
+    profile = {"entity_id": profile_switch(hass, entry)}
+    await action(hass, "turn_on", target, {"brightness": 180, "effect": "Rainbow"})
+    await action(hass, "turn_on", profile, domain="switch")
+    assert light.effect == "Rainbow"
+    assert light.calls[-1] == {"brightness": 51}
+    await action(hass, "turn_off", profile, domain="switch")
+    assert light.effect == "Rainbow"
+    assert light.calls[-1] == {"brightness": 180, "effect": "Rainbow"}
+
+    await action(hass, "turn_on", profile, domain="switch")
+    await action(hass, "turn_off", target)
+    await action(hass, "turn_on", target, {"brightness": 150, "effect": "Rainbow"})
+    assert light.effect == "Rainbow"
+    assert light.calls[-1] == {"brightness": 51, "effect": "Rainbow"}
+
+    await action(hass, "turn_off", profile, domain="switch")
+    assert light.effect == "Rainbow"
+    assert light.brightness == 150
