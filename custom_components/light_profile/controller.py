@@ -754,10 +754,15 @@ class LightProfiles:
             if params.get(Arg.WHITE) is True:
                 params[Arg.WHITE] = level or light.brightness
             turn_on = not _requests_off(params)
-        if turn_on and (settings := normalize_settings(params)):
+        settings = normalize_settings(params) if turn_on else {}
+        if not turn_on and (
+            effect := self._reported_effect(entity_id, self.hass.states.get(entity_id))
+        ):
+            settings[Arg.EFFECT] = effect
+        if settings:
             if Arg.WHITE in settings and Arg.BRIGHTNESS in settings:
                 settings[Arg.WHITE] = settings.pop(Arg.BRIGHTNESS)
-            updated = restore_missing(settings, saved)
+            updated = restore_missing(settings, saved) if turn_on else saved | settings
             if updated != saved:
                 self._desired_settings[entity_id] = updated
                 self._store.async_delay_save(self._storage_data, 5)
@@ -810,10 +815,18 @@ class LightProfiles:
                             or self._sources.matches(call.context, group.sources)
                         )
                     ):
+                        state = self.hass.states.get(entity_id)
+                        if not _APPEARANCE.intersection(params):
+                            effect = self._desired_settings.get(entity_id, {}).get(
+                                Arg.EFFECT
+                            )
+                            effects = available_effects(state)
+                            if _active_effect(effect) and (
+                                effects is None or effect in effects
+                            ):
+                                params = {**params, Arg.EFFECT: effect}
                         preset = group.preset_for(
-                            self.hass.states.get(entity_id),
-                            entity_id,
-                            keep_effect=params.get(Arg.EFFECT),
+                            state, entity_id, keep_effect=params.get(Arg.EFFECT)
                         )
                         settings = (
                             preset

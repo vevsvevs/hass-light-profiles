@@ -400,7 +400,9 @@ async def test_mixed_area_toggle_edit_and_remove(ha):
         assert service.job is native_jobs[name]
 
 
-async def websocket_light(hass, user, entity_id, *, origin):
+async def websocket_light(
+    hass, user, entity_id, *, origin, service="turn_on", service_data=None
+):
     """Run the real WebSocket service handler in its connection context."""
     done = asyncio.Event()
     connection = SimpleNamespace(
@@ -421,8 +423,10 @@ async def websocket_light(hass, user, entity_id, *, origin):
             {
                 "id": 1,
                 "domain": "light",
-                "service": "turn_on",
-                "service_data": {"brightness": 180},
+                "service": service,
+                "service_data": {"brightness": 180}
+                if service_data is None
+                else service_data,
                 "target": {"entity_id": entity_id},
                 "return_response": False,
             },
@@ -2122,3 +2126,55 @@ async def test_profile_without_effect_preserves_active_light_effect(ha):
     await action(hass, "turn_off", profile, domain="switch")
     assert light.effect == "Rainbow"
     assert light.brightness == 150
+
+
+@pytest.mark.asyncio
+async def test_dashboard_power_cycle_keeps_the_effect_active_before_turn_off(ha):
+    hass, lights = ha
+    entry = await install(hass)
+    light = lights[MIRROR]
+    light.reset_effect_on_color = True
+    light._attr_supported_features |= LightEntityFeature.EFFECT
+    light._attr_effect_list = ["off", "Rainbow", "Twinkle"]
+    light.async_write_ha_state()
+    await add_group(
+        hass,
+        entry,
+        {
+            "name": "Room",
+            "lights": [MIRROR],
+            "brightness": 20,
+            "temperature": 2200,
+            "include_ui": True,
+        },
+    )
+    target = {"entity_id": MIRROR}
+    await action(hass, "turn_on", target, {"brightness": 180, "effect": "Rainbow"})
+    user = await hass.auth.async_create_user("Dashboard user")
+    origin = "http://homeassistant.local:8123"
+    await websocket_light(
+        hass, user, MIRROR, origin=origin, service="turn_off", service_data={}
+    )
+    await websocket_light(hass, user, MIRROR, origin=origin, service_data={})
+    assert light.effect == "Rainbow"
+
+    await action(
+        hass, "turn_on", {"entity_id": profile_switch(hass, entry)}, domain="switch"
+    )
+    light._attr_effect = "Twinkle"
+    light.async_write_ha_state()
+    await websocket_light(
+        hass, user, MIRROR, origin=origin, service="turn_off", service_data={}
+    )
+    assert hass.states.get(MIRROR).attributes.get("effect") is None
+    await websocket_light(hass, user, MIRROR, origin=origin, service_data={})
+    assert light.calls[-1] == {"brightness": 51, "effect": "Twinkle"}
+    assert light.effect == "Twinkle"
+
+    await websocket_light(
+        hass, user, MIRROR, origin=origin, service="turn_off", service_data={}
+    )
+    await websocket_light(
+        hass, user, MIRROR, origin=origin, service_data={"effect": "off"}
+    )
+    assert light.effect == "off"
