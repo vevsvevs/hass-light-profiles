@@ -22,14 +22,16 @@ In the profile settings, add as many turn-on and turn-off schedules as needed. E
 
 The optional auto-off timer starts when the entire profile turns on, including by schedule or voice. Turning on an individual group leaves the timer alone. The timer keeps its deadline across restarts and turns the profile off on startup if the deadline has passed.
 
-## Local Assist
+## Assist
 
 In a group's settings, select an optional **Area**. Each group has its own switch. Voice commands that name an area control all groups currently assigned to it.
 
 - “Turn on Night mode” activates every group in the profile, including groups without an area
 - “Turn on Night mode in the living room” activates only the groups assigned to that area, leaving other areas as they are
 
-Use Home Assistant's built-in conversation agent. English and Russian sentences are registered automatically. Use an area alias if you prefer another spoken name. The main switch shows on when every group scope is on.
+Local Assist also accepts several named areas in one command, such as “Turn off Night mode in the bathroom and in the shower room”. English and Russian sentences are registered automatically. Use an area alias if you prefer another spoken name. The main switch shows on when every group scope is on.
+
+LLM agents using Home Assistant's **Device control** API get a separate tool for switching a profile across named areas. Expose the group switches you want the model to control in those areas, and expose the main switch to let it control the whole profile.
 
 ## Example setups
 

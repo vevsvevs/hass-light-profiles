@@ -1482,6 +1482,114 @@ async def test_local_assist_controls_rooms_and_the_whole_profile(ha):
     assert all(hass.states.is_state(entity, STATE_OFF) for entity in switches.values())
     assert all(lights[entity].calls[-1]["brightness"] == 200 for entity in lights)
 
+    await say("Включи ночной режим")
+    await say("Выключи ночной режим в гостиной и в неизвестной комнате")
+    assert all(hass.states.is_state(entity, STATE_ON) for entity in switches.values())
+    await say("Выключи ночной режим в гостиной и в кабинете")
+    assert all(hass.states.is_state(entity, STATE_OFF) for entity in switches.values())
+    await say("Включи ночной режим в гостиной и кабинете")
+    assert all(hass.states.is_state(entity, STATE_ON) for entity in switches.values())
+
+
+@pytest.mark.asyncio
+async def test_llm_tool_targets_all_exposed_profile_groups_in_requested_areas(ha):
+    from homeassistant.components.homeassistant.exposed_entities import (
+        async_expose_entity,
+    )
+    from homeassistant.helpers.llm import (
+        LLM_API_ASSIST,
+        LLMContext,
+        ToolInput,
+        async_get_api,
+    )
+
+    hass, _ = ha
+    areas = area_registry.async_get(hass)
+    bathroom = areas.async_create("Ванная")
+    shower = areas.async_create("Душевая", aliases={"Душ"})
+    entry = await install(hass, title="Ночной режим")
+    for title, entity_id, area in (
+        ("Потолок в ванной", HALL, bathroom),
+        ("Зеркало в ванной", MIRROR, bathroom),
+        ("Потолок в душевой", SHOWER, shower),
+    ):
+        result = await add_group(
+            hass, entry, {"name": title, "lights": [entity_id], "area": area.id}
+        )
+        assert result["type"] == data_entry_flow.FlowResultType.CREATE_ENTRY
+
+    registry = entity_registry.async_get(hass)
+    groups = {
+        group.title: registry.async_get_entity_id(
+            "switch", DOMAIN, group_switch_id(entry.entry_id, group.subentry_id)
+        )
+        for group in entry.subentries.values()
+    }
+    main_switch = profile_switch(hass, entry)
+    async_expose_entity(hass, "conversation", main_switch, False)
+    hidden = groups["Зеркало в ванной"]
+    for entity_id in set(groups.values()) - {hidden}:
+        async_expose_entity(hass, "conversation", entity_id, True)
+    async_expose_entity(hass, "conversation", hidden, False)
+    await action(hass, "turn_on", {"entity_id": main_switch}, domain="switch")
+    await async_converse(
+        hass,
+        "Выключи ночной режим в ванной и в душевой",
+        None,
+        Context(),
+        language="ru",
+    )
+    await hass.async_block_till_done()
+    assert all(
+        hass.states.is_state(entity_id, STATE_OFF) for entity_id in groups.values()
+    )
+    await action(hass, "turn_on", {"entity_id": main_switch}, domain="switch")
+
+    async def call(areas, action="turn_off"):
+        api = await async_get_api(
+            hass,
+            LLM_API_ASSIST,
+            LLMContext("test", Context(), "ru", "conversation", None),
+        )
+        return await api.async_call_tool(
+            ToolInput(
+                "light_profile__set_profile",
+                {"profile": "Ночной режим", "areas": areas, "action": action},
+            )
+        )
+
+    invalid = await call(["В ванной", "Неизвестная комната"])
+    assert invalid.error
+    assert all(
+        hass.states.is_state(entity_id, STATE_ON) for entity_id in groups.values()
+    )
+
+    partial = await call(["В ванной", "Душ"])
+    assert partial.data["complete"] is False
+    assert partial.data["unexposed"] == 1
+    assert set(partial.data["success"]) == set(groups.values()) - {hidden}
+    assert hass.states.is_state(hidden, STATE_ON)
+
+    async_expose_entity(hass, "conversation", hidden, True)
+    result = await call(["Ванная", "Душ"])
+    assert not result.error
+    assert result.data["complete"] is True
+    assert set(result.data["success"]) == set(groups.values())
+    assert all(
+        hass.states.is_state(entity_id, STATE_OFF) for entity_id in groups.values()
+    )
+
+    unchanged = await call([], action="turn_on")
+    assert unchanged.error
+    assert all(
+        hass.states.is_state(entity_id, STATE_OFF) for entity_id in groups.values()
+    )
+    async_expose_entity(hass, "conversation", main_switch, True)
+    assert not (await call([], action="turn_on")).error
+    assert all(
+        hass.states.is_state(entity_id, STATE_ON) for entity_id in groups.values()
+    )
+
 
 @pytest.mark.asyncio
 async def test_switch_codes_and_ids_survive_renaming_and_moving_a_group(ha):
